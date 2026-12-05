@@ -2,6 +2,7 @@ package com.example.sonicdialer.sonicdialer.ui.call
 
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.PhoneAccountHandle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -47,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.example.sonicdialer.data.model.CallWallpaperOption
 import com.example.sonicdialer.data.model.IncomingCallLayout
 import com.example.sonicdialer.data.model.OngoingCallLayout
+import com.example.sonicdialer.data.model.SimAccountInfo
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.telecom.CallEntryUi
 import com.example.sonicdialer.telecom.CallSessionState
@@ -80,10 +84,14 @@ fun InCallScreen(
   session: CallSessionState,
   recordingState: RecordingState,
   settings: SonicSettings,
+  availableSims: List<SimAccountInfo> = emptyList(),
+  forceFullScreen: Boolean = false,
+  onPresentationChanged: (Boolean) -> Unit = {},
   onAnswer: () -> Unit,
   onDecline: (String?) -> Unit,
   onSilence: () -> Unit,
   onEndCall: () -> Unit,
+  onSelectPhoneAccount: (PhoneAccountHandle) -> Unit = {},
   onToggleMute: () -> Unit,
   onToggleSpeaker: () -> Unit,
   onSelectBluetooth: () -> Unit,
@@ -100,12 +108,23 @@ fun InCallScreen(
   val primary = session.primaryCall ?: return
   val sonic = LocalSonicColors.current
   val isRinging = primary.state == Call.STATE_RINGING
-  var isExpanded by remember(isRinging, settings.incomingCallLayout, settings.ongoingCallLayout) {
+  val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
+  var isExpanded by remember(isRinging, forceFullScreen, isSelectAccount, settings.incomingCallLayout, settings.ongoingCallLayout) {
     mutableStateOf(
-      if (isRinging) settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN
-      else settings.ongoingCallLayout == OngoingCallLayout.EXPANDED_CARD
+      when {
+        forceFullScreen || isSelectAccount -> true
+        isRinging -> settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN
+        primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING -> true
+        else -> settings.ongoingCallLayout == OngoingCallLayout.EXPANDED_CARD ||
+          settings.ongoingCallLayout == OngoingCallLayout.CLASSIC_GRID
+      }
     )
   }
+
+  LaunchedEffect(isExpanded) {
+    onPresentationChanged(isExpanded)
+  }
+
   var showDtmf by remember { mutableStateOf(false) }
   var showQuickSmsDialog by remember { mutableStateOf(false) }
 
@@ -172,6 +191,8 @@ fun InCallScreen(
         session = session,
         recordingState = recordingState,
         settings = settings,
+        availableSims = availableSims,
+        forceFullScreen = forceFullScreen,
         showDtmf = showDtmf,
         onToggleDtmf = { showDtmf = !showDtmf },
         onCollapseToCompact = { isExpanded = false },
@@ -181,6 +202,7 @@ fun InCallScreen(
         onOpenSmsReply = { showQuickSmsDialog = true },
         onSilence = onSilence,
         onEndCall = onEndCall,
+        onSelectPhoneAccount = onSelectPhoneAccount,
         onToggleMute = onToggleMute,
         onToggleSpeaker = onToggleSpeaker,
         onSelectBluetooth = onSelectBluetooth,
@@ -378,6 +400,8 @@ private fun FullScreenCallLayout(
   session: CallSessionState,
   recordingState: RecordingState,
   settings: SonicSettings,
+  availableSims: List<SimAccountInfo>,
+  forceFullScreen: Boolean,
   showDtmf: Boolean,
   onToggleDtmf: () -> Unit,
   onCollapseToCompact: () -> Unit,
@@ -387,6 +411,7 @@ private fun FullScreenCallLayout(
   onOpenSmsReply: () -> Unit,
   onSilence: () -> Unit,
   onEndCall: () -> Unit,
+  onSelectPhoneAccount: (PhoneAccountHandle) -> Unit,
   onToggleMute: () -> Unit,
   onToggleSpeaker: () -> Unit,
   onSelectBluetooth: () -> Unit,
@@ -400,6 +425,7 @@ private fun FullScreenCallLayout(
 ) {
   val sonic = LocalSonicColors.current
   val isRinging = primary.state == Call.STATE_RINGING
+  val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
 
   Column(
     modifier = Modifier
@@ -412,8 +438,12 @@ private fun FullScreenCallLayout(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically
     ) {
-      IconButton(onClick = onCollapseToCompact) {
-        Icon(Icons.Default.ExpandLess, contentDescription = "Compact mode", tint = Color.White)
+      if (!forceFullScreen) {
+        IconButton(onClick = onCollapseToCompact) {
+          Icon(Icons.Default.ExpandLess, contentDescription = "Compact mode", tint = Color.White)
+        }
+      } else {
+        Spacer(Modifier.size(48.dp))
       }
       primary.simLabel?.let { sim ->
         Surface(
@@ -428,8 +458,12 @@ private fun FullScreenCallLayout(
           )
         }
       }
-      TextButton(onClick = onReturnToGame) {
-        Text("Minimize", color = Color(0xFF9AA0A6))
+      if (!isRinging) {
+        TextButton(onClick = onReturnToGame) {
+          Text("Minimize", color = Color(0xFF9AA0A6))
+        }
+      } else {
+        Spacer(Modifier.size(48.dp))
       }
     }
 
@@ -514,7 +548,53 @@ private fun FullScreenCallLayout(
       Spacer(Modifier.height(14.dp))
     }
 
-    if (isRinging) {
+    if (isSelectAccount) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
+        Text("Select SIM Card", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        availableSims.forEach { sim ->
+          val handle = sim.phoneAccountHandle ?: return@forEach
+          Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF16191D),
+            modifier = Modifier
+              .widthIn(max = 360.dp)
+              .fillMaxWidth()
+              .border(1.dp, Color(sim.colorArgb).copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+              .clickable { onSelectPhoneAccount(handle) }
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              Icon(Icons.Default.SimCard, contentDescription = null, tint = Color(sim.colorArgb))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(sim.displayName, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text(sim.carrierName, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA0A6))
+              }
+            }
+          }
+        }
+        Spacer(Modifier.height(8.dp))
+        Surface(
+          shape = CircleShape,
+          color = sonic.declineRed,
+          modifier = Modifier
+            .size(68.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onEndCall)
+            .testTag("end_call_button")
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.CallEnd, contentDescription = "Cancel Call", tint = Color.White, modifier = Modifier.size(30.dp))
+          }
+        }
+      }
+    } else if (isRinging) {
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -747,10 +827,12 @@ private fun DtmfKeypadOverlay(
 private fun callStateLabel(state: Int, durationSecs: Long): String {
   return when (state) {
     Call.STATE_RINGING -> "Incoming call"
-    Call.STATE_DIALING, Call.STATE_CONNECTING -> "Calling..."
+    Call.STATE_NEW, Call.STATE_DIALING, Call.STATE_CONNECTING -> "Calling..."
+    Call.STATE_SELECT_PHONE_ACCOUNT -> "Choose SIM..."
     Call.STATE_HOLDING -> "On hold"
     Call.STATE_DISCONNECTING -> "Ending..."
-    Call.STATE_ACTIVE -> if (durationSecs > 0) PhoneNumberUtils.formatDuration(durationSecs) else "Connected"
+    Call.STATE_DISCONNECTED -> "Disconnected"
+    Call.STATE_ACTIVE -> PhoneNumberUtils.formatCallTimer(durationSecs)
     else -> "Call"
   }
 }

@@ -48,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +88,8 @@ fun RecentsScreen(
   hasCallLogPermission: Boolean,
   sims: List<SimAccountInfo>,
   settings: SonicSettings,
+  pendingDetailNumber: String? = null,
+  onConsumePendingDetailNumber: () -> Unit = {},
   onSelectFilter: (CallLogFilter) -> Unit,
   onSearchChange: (String) -> Unit,
   onRequestPermission: () -> Unit,
@@ -106,6 +109,30 @@ fun RecentsScreen(
   var reminderTarget by remember { mutableStateOf<CallLogItem?>(null) }
   var addContactTarget by remember { mutableStateOf<CallLogItem?>(null) }
   var simChooserNumber by remember { mutableStateOf<String?>(null) }
+  var detailTarget by remember { mutableStateOf<CallLogItem?>(null) }
+
+  LaunchedEffect(pendingDetailNumber, callLogs) {
+    val num = pendingDetailNumber?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+    val match = callLogs.firstOrNull { PhoneNumberUtils.numbersMatch(it.number, num) || it.number == num }
+    if (match != null) {
+      expandedId = match.id
+      detailTarget = match
+    } else {
+      detailTarget = CallLogItem(
+        id = -1L,
+        number = num,
+        normalizedNumber = PhoneNumberUtils.normalize(num),
+        cachedName = null,
+        photoUri = null,
+        callType = CallLog.Calls.MISSED_TYPE,
+        dateMillis = System.currentTimeMillis(),
+        durationSeconds = 0L,
+        simSlotIndex = null,
+        simDisplayLabel = null
+      )
+    }
+    onConsumePendingDetailNumber()
+  }
 
   Column(
     modifier = modifier
@@ -290,6 +317,64 @@ fun RecentsScreen(
         onPlaceCall(number, slot, false) {}
       },
       onDismiss = { simChooserNumber = null }
+    )
+  }
+
+  detailTarget?.let { item ->
+    val formattedTime = remember(item.dateMillis) {
+      SimpleDateFormat("EEE, MMM d • h:mm a", Locale.getDefault()).format(Date(item.dateMillis))
+    }
+    AlertDialog(
+      onDismissRequest = { detailTarget = null },
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = {
+        Text(item.cachedName?.takeIf { it.isNotBlank() } ?: item.number)
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (!item.cachedName.isNullOrBlank()) {
+            Text(item.number, style = MaterialTheme.typography.bodyLarge, fontFamily = settings.numberFont.toFontFamily())
+          }
+          Text(formattedTime, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          item.simDisplayLabel?.let { sim ->
+            Text("SIM: $sim", style = MaterialTheme.typography.labelMedium, color = sonic.callGreen)
+          }
+          if (item.durationSeconds > 0) {
+            Text("Duration: ${PhoneNumberUtils.formatDuration(item.durationSeconds)}", style = MaterialTheme.typography.bodyMedium)
+          }
+        }
+      },
+      confirmButton = {
+        if (SystemTelephonyHelper.isCallableNumber(item.number)) {
+          Button(
+            onClick = {
+              val targetNum = item.number
+              detailTarget = null
+              onPlaceCall(targetNum, null, false) {
+                simChooserNumber = targetNum
+              }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = sonic.callGreen)
+          ) {
+            Text("Call Back", color = Color.Black)
+          }
+        }
+      },
+      dismissButton = {
+        Row {
+          if (SystemTelephonyHelper.isCallableNumber(item.number)) {
+            TextButton(onClick = {
+              SystemTelephonyHelper.openSmsApp(context, item.number)
+              detailTarget = null
+            }) {
+              Text("Message")
+            }
+          }
+          TextButton(onClick = { detailTarget = null }) {
+            Text("Close")
+          }
+        }
+      }
     )
   }
 }

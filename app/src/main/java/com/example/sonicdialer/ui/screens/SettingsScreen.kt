@@ -48,7 +48,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +63,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.sonicdialer.data.model.AnimationSpeedOption
 import com.example.sonicdialer.data.model.AnswerGestureMode
 import com.example.sonicdialer.data.model.AvatarShapeOption
@@ -95,9 +100,21 @@ fun SettingsScreen(
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
   val sonic = LocalSonicColors.current
   var showResetConfirm by remember { mutableStateOf(false) }
   var pickingGroupRingtone by remember { mutableStateOf(false) }
+  var resumeTick by remember { mutableIntStateOf(0) }
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        resumeTick++
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   val ringtonePicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.StartActivityForResult()
@@ -212,14 +229,24 @@ fun SettingsScreen(
           onAction = onRequestCallScreening,
           testTag = "request_call_screening_btn"
         )
-        val hasOverlay = Settings.canDrawOverlays(context)
+        val hasOverlay = remember(resumeTick) { Settings.canDrawOverlays(context) }
         RoleRow(
           title = "Display Over Apps (Optional)",
-          subtitle = if (hasOverlay) "Granted for floating game overlay" else "Optional for floating overlay over fullscreen games",
+          subtitle = if (hasOverlay) "Granted for floating Dynamic Call Pill" else "Optional for floating pill over fullscreen games",
           isActive = hasOverlay,
           onAction = { SystemTelephonyHelper.openOverlayPermissionSettings(context) },
           testTag = "request_overlay_btn"
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+          val canFullScreen = remember(resumeTick) { SystemTelephonyHelper.canUseFullScreenIntent(context) }
+          RoleRow(
+            title = "Full-Screen Incoming Calls",
+            subtitle = if (canFullScreen) "Allowed to wake lockscreen for incoming calls" else "Grant permission for full-screen lockscreen call alerts",
+            isActive = canFullScreen,
+            onAction = { SystemTelephonyHelper.openFullScreenIntentSettings(context) },
+            testTag = "request_fullscreen_intent_btn"
+          )
+        }
       }
     }
 
@@ -274,6 +301,13 @@ fun SettingsScreen(
           value = settings.gestureSensitivity,
           onValueChange = { v -> onUpdateSettings { it.copy(gestureSensitivity = v) } },
           valueRange = 0.5f..0.95f
+        )
+        SettingSwitchRow(
+          title = "Floating Dynamic Call Pill",
+          subtitle = "Green active call capsule with live timer when returning to apps/games",
+          checked = settings.floatingCallPillEnabled,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(floatingCallPillEnabled = v) } },
+          testTag = "floating_call_pill_switch"
         )
         SettingSwitchRow(
           title = "Block Background Tap Dismissal",

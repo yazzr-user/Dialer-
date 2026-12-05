@@ -1,5 +1,6 @@
 package com.example
 
+import android.telecom.Call
 import com.example.sonicdialer.data.local.BlockedRuleEntity
 import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.ContactItem
@@ -8,9 +9,13 @@ import com.example.sonicdialer.data.model.IncomingCallLayout
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
 import com.example.sonicdialer.sonicdialer.ui.call.AccidentalTouchMath
+import com.example.sonicdialer.telecom.CallNotificationHelper
+import com.example.sonicdialer.telecom.FloatingCallPillOverlay
+import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.util.PhoneNumberUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,14 +87,48 @@ class SonicDialerUnitTest {
     assertEquals("1:05", PhoneNumberUtils.formatDuration(65))
     assertEquals("45s", PhoneNumberUtils.formatDuration(45))
     assertEquals("1:01:05", PhoneNumberUtils.formatDuration(3665))
+    assertEquals("00:00", PhoneNumberUtils.formatCallTimer(0))
+    assertEquals("01:05", PhoneNumberUtils.formatCallTimer(65))
+    assertEquals("1:01:05", PhoneNumberUtils.formatCallTimer(3665))
   }
 
   @Test
-  fun defaultSettings_useSuperAmoledAndCompactGameCallLayout() {
+  fun defaultSettings_useSuperAmoledAndReliableFullScreenIncoming() {
     val defaults = SonicSettings()
     assertEquals(SonicThemeMode.SUPER_AMOLED, defaults.themeMode)
-    assertEquals(IncomingCallLayout.COMPACT_FLOATING, defaults.incomingCallLayout)
+    assertEquals(IncomingCallLayout.FULL_SCREEN, defaults.incomingCallLayout)
+    assertTrue(defaults.floatingCallPillEnabled)
     assertTrue(defaults.preventBackgroundDismiss)
     assertTrue(defaults.lockControlsInGame)
+  }
+
+  @Test
+  fun callableNumberValidation_rejectsUnknownAndAcceptsValidNumbers() {
+    assertFalse(SystemTelephonyHelper.isCallableNumber(""))
+    assertFalse(SystemTelephonyHelper.isCallableNumber("Unknown"))
+    assertFalse(SystemTelephonyHelper.isCallableNumber("Private number"))
+    assertFalse(SystemTelephonyHelper.isCallableNumber("Withheld"))
+    assertTrue(SystemTelephonyHelper.isCallableNumber("+919876543210"))
+    assertTrue(SystemTelephonyHelper.isCallableNumber("*123#"))
+  }
+
+  @Test
+  fun missedCallNotificationIds_areUniquePerCallerAndTimestamp() {
+    val id1 = CallNotificationHelper.missedNotificationIdFor("+919876543210", 1_000_000L)
+    val id2 = CallNotificationHelper.missedNotificationIdFor("+15550109988", 1_000_000L)
+    val unknown1 = CallNotificationHelper.missedNotificationIdFor("Unknown", 1_000_000L)
+    val unknown2 = CallNotificationHelper.missedNotificationIdFor("Unknown", 1_005_000L)
+    assertNotEquals(id1, id2)
+    assertNotEquals(unknown1, unknown2)
+    assertTrue(id1 >= CallNotificationHelper.NOTIF_ID_MISSED_BASE)
+  }
+
+  @Test
+  fun floatingPillStatus_distinguishesDialingHoldingAndActiveTimer() {
+    assertEquals("Calling...", FloatingCallPillOverlay.formatStatusText(Call.STATE_DIALING, 0))
+    assertEquals("Calling...", FloatingCallPillOverlay.formatStatusText(Call.STATE_CONNECTING, 0))
+    assertEquals("On hold", FloatingCallPillOverlay.formatStatusText(Call.STATE_HOLDING, 12))
+    assertEquals("Ending...", FloatingCallPillOverlay.formatStatusText(Call.STATE_DISCONNECTING, 12))
+    assertEquals("00:42", FloatingCallPillOverlay.formatStatusText(Call.STATE_ACTIVE, 42))
   }
 }

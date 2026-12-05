@@ -22,6 +22,7 @@ import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SpamStatus
 import com.example.sonicdialer.data.model.T9MatchResult
 import com.example.sonicdialer.telecom.CallReminderReceiver
+import com.example.sonicdialer.telecom.PlaceCallResult
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.util.PhoneNumberUtils
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +92,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
   private val _playbackState = MutableStateFlow(PlaybackState())
   val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+
+  private val _callFeedbackMessage = MutableStateFlow<String?>(null)
+  val callFeedbackMessage: StateFlow<String?> = combine(
+    _callFeedbackMessage,
+    container.callManager.lastCallErrorMessage
+  ) { localMsg, managerMsg ->
+    localMsg ?: managerMsg
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+  private val _requestedRoute = MutableStateFlow<String?>(null)
+  val requestedRoute: StateFlow<String?> = _requestedRoute.asStateFlow()
+
+  private val _pendingDetailNumber = MutableStateFlow<String?>(null)
+  val pendingDetailNumber: StateFlow<String?> = _pendingDetailNumber.asStateFlow()
 
   private var mediaPlayer: MediaPlayer? = null
   private var playbackJob: Job? = null
@@ -195,6 +210,35 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     _contactsSearch.value = query
   }
 
+  fun clearCallFeedback() {
+    _callFeedbackMessage.value = null
+    container.callManager.clearCallErrorMessage()
+  }
+
+  fun openCallDetails(number: String?) {
+    _callLogSearch.value = ""
+    _callLogFilter.value = CallLogFilter.MISSED
+    _requestedRoute.value = "recents"
+    if (!number.isNullOrBlank()) {
+      _pendingDetailNumber.value = number
+    }
+    refreshSystemData()
+  }
+
+  fun consumeRequestedRoute() {
+    _requestedRoute.value = null
+  }
+
+  fun consumePendingDetailNumber() {
+    _pendingDetailNumber.value = null
+  }
+
+  fun toggleCallMute() = container.callManager.toggleMute()
+
+  fun toggleCallSpeaker() = container.callManager.toggleSpeaker()
+
+  fun endActiveCall() = container.callManager.disconnectPrimary()
+
   fun placeCall(
     rawNumber: String,
     explicitSimSlot: Int? = null,
@@ -202,37 +246,42 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     onAskSimRequired: ((List<SimAccountInfo>) -> Unit)? = null
   ) {
     val number = rawNumber.trim()
-    if (number.isEmpty()) return
-    val currentSettings = settings.value
+    if (!SystemTelephonyHelper.isCallableNumber(number)) {
+      _callFeedbackMessage.value = "Enter a valid phone number"
+      return
+    }
+    val currentSettings = container.callManager.currentSettings
     val availableSims = _sims.value
+    val cachedPrefSlot = container.callManager.getPreferredSimSlotSync(number)
 
-    viewModelScope.launch {
-      val pref = container.database.contactPreferenceDao().findByNumber(number)
-      val chosenSlot = explicitSimSlot
-        ?: _selectedSimSlot.value
-        ?: pref?.preferredSimSlot?.takeIf { it >= 0 }
-        ?: when (currentSettings.dualSimMode) {
-          DualSimMode.SIM_1 -> 0
-          DualSimMode.SIM_2 -> 1
-          DualSimMode.LAST_USED -> currentSettings.lastUsedSimSlot
-          DualSimMode.ASK_EVERY_TIME -> null
-        }
-
-      if (chosenSlot == null && availableSims.size > 1 && onAskSimRequired != null &&
-        !SystemTelephonyHelper.isEmergencyNumber(app, number)
-      ) {
-        onAskSimRequired(availableSims)
-        return@launch
+    val chosenSlot = explicitSimSlot
+      ?: _selectedSimSlot.value
+      ?: cachedPrefSlot
+      ?: when (currentSettings.dualSimMode) {
+        DualSimMode.SIM_1 -> 0
+        DualSimMode.SIM_2 -> 1
+        DualSimMode.LAST_USED -> currentSettings.lastUsedSimSlot
+        DualSimMode.ASK_EVERY_TIME -> null
       }
 
-      val handle = chosenSlot?.let { slot ->
-        availableSims.firstOrNull { it.slotIndex == slot }?.phoneAccountHandle
-      } ?: availableSims.firstOrNull()?.phoneAccountHandle
+    if (chosenSlot == null && availableSims.size > 1 && onAskSimRequired != null &&
+      !SystemTelephonyHelper.isEmergencyNumber(app, number)
+    ) {
+      onAskSimRequired(availableSims)
+      return
+    }
 
-      if (chosenSlot != null) {
-        updateSettings { it.copy(lastUsedSimSlot = chosenSlot) }
-      }
-      SystemTelephonyHelper.placeCall(app, number, handle, isVideo)
+    val handle = chosenSlot?.let { slot ->
+      availableSims.firstOrNull { it.slotIndex == slot }?.phoneAccountHandle
+    } ?: availableSims.firstOrNull()?.phoneAccountHandle
+
+    if (chosenSlot != null) {
+      updateSettings { it.copy(lastUsedSimSlot = chosenSlot) }
+    }
+
+    when (val result = SystemTelephonyHelper.placeCallWithStatus(app, number, handle, isVideo)) {
+      PlaceCallResult.Placed, PlaceCallResult.DialerFallbackOpened -> Unit
+      is PlaceCallResult.Failed -> _callFeedbackMessage.value = result.reason
     }
   }
 

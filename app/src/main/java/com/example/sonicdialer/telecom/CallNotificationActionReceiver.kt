@@ -16,6 +16,10 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
       ACTION_TOGGLE_MUTE -> callManager.toggleMute()
       ACTION_TOGGLE_SPEAKER -> callManager.toggleSpeaker()
       ACTION_CALL_BACK -> {
+        val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, -1)
+        if (notifId > 0) {
+          CallNotificationHelper.cancelMissedCallNotification(context, notifId)
+        }
         val number = intent.getStringExtra(EXTRA_NUMBER) ?: return
         SystemTelephonyHelper.placeCall(context, number)
       }
@@ -30,5 +34,6 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
     const val ACTION_TOGGLE_SPEAKER = "com.example.sonicdialer.ACTION_TOGGLE_SPEAKER"
     const val ACTION_CALL_BACK = "com.example.sonicdialer.ACTION_CALL_BACK"
     const val EXTRA_NUMBER = "extra_number"
+    const val EXTRA_NOTIF_ID = "extra_notif_id"
   }
 }

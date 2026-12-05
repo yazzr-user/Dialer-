@@ -158,4 +158,16 @@ object PhoneNumberUtils {
       else -> "${secs}s"
     }
   }
+
+  fun formatCallTimer(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    val hrs = safe / 3600
+    val mins = (safe % 3600) / 60
+    val secs = safe % 60
+    return if (hrs > 0) {
+      String.format(java.util.Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+    } else {
+      String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+    }
+  }
 }

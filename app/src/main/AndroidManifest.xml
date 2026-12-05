@@ -89,6 +89,7 @@
         <!-- Dedicated In-Call UI: isolated taskAffinity prevents dragging user's active game into dialer home -->
         <activity
             android:name=".sonicdialer.ui.call.InCallActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
@@ -96,6 +97,16 @@
             android:taskAffinity=""
             android:theme="@style/Theme.SonicDialer.TranslucentCall"
             android:turnScreenOn="true" />
+
+        <!-- Foreground-safe bridge Activity for Missed Call notification Call Back -->
+        <activity
+            android:name=".sonicdialer.telecom.CallBackBridgeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Android Telecom InCallService -->
         <service

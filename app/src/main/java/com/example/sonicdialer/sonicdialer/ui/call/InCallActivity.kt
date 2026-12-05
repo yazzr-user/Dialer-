@@ -1,8 +1,12 @@
 package com.example.sonicdialer.sonicdialer.ui.call
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.telecom.CallAudioState
@@ -14,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MainActivity
@@ -31,11 +36,22 @@ class InCallActivity : ComponentActivity() {
     val app = application as SonicDialerApplication
     val callManager = app.container.callManager
     val prefsRepo = app.container.preferencesRepository
+    val simRepo = app.container.simRepository
+
+    // Dismiss immediately if launched without any active Telecom calls
+    if (!callManager.sessionState.value.hasCalls) {
+      finishImmediately()
+      return
+    }
 
     setContent {
-      val settings by prefsRepo.settingsFlow.collectAsStateWithLifecycle(initialValue = SonicSettings())
+      val settings by prefsRepo.settingsFlow.collectAsStateWithLifecycle(initialValue = callManager.currentSettings)
       val session by callManager.sessionState.collectAsStateWithLifecycle()
       val recordingState by callManager.recordingManager.state.collectAsStateWithLifecycle()
+      val sims = remember(settings) { simRepo.getActiveSims(settings) }
+      val isLocked = remember {
+        (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+      }
 
       val recordPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -47,11 +63,7 @@ class InCallActivity : ComponentActivity() {
 
       LaunchedEffect(session.hasCalls) {
         if (!session.hasCalls) {
-          // Wait briefly in case a call is transitioning before closing cleanly
-          kotlinx.coroutines.delay(450L)
-          if (!callManager.sessionState.value.hasCalls) {
-            finish()
-          }
+          finishImmediately()
         }
       }
 
@@ -61,10 +73,16 @@ class InCallActivity : ComponentActivity() {
             session = session,
             recordingState = recordingState,
             settings = settings,
+            availableSims = sims,
+            forceFullScreen = isLocked,
+            onPresentationChanged = { fullScreen ->
+              updateWindowBackground(fullScreen || isLocked)
+            },
             onAnswer = { callManager.answerActiveRinging() },
             onDecline = { sms -> callManager.rejectActiveRinging(sms) },
             onSilence = { callManager.silenceRinger() },
             onEndCall = { callManager.disconnectPrimary() },
+            onSelectPhoneAccount = { handle -> callManager.selectPhoneAccount(handle) },
             onToggleMute = { callManager.toggleMute() },
             onToggleSpeaker = { callManager.toggleSpeaker() },
             onSelectBluetooth = { callManager.setAudioRoute(CallAudioState.ROUTE_BLUETOOTH) },
@@ -97,6 +115,46 @@ class InCallActivity : ComponentActivity() {
     }
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val callManager = (application as? SonicDialerApplication)?.container?.callManager
+    callManager?.setInCallActivityForeground(true)
+    if (callManager != null && !callManager.sessionState.value.hasCalls) {
+      finishImmediately()
+    }
+  }
+
+  override fun onPause() {
+    super.onPause()
+    (application as? SonicDialerApplication)?.container?.callManager?.setInCallActivityForeground(false)
+  }
+
+  override fun onDestroy() {
+    (application as? SonicDialerApplication)?.container?.callManager?.setInCallActivityForeground(false)
+    super.onDestroy()
+  }
+
+  private fun updateWindowBackground(opaqueBlack: Boolean) {
+    window.setBackgroundDrawable(
+      ColorDrawable(if (opaqueBlack) Color.BLACK else Color.TRANSPARENT)
+    )
+  }
+
+  private fun finishImmediately() {
+    finish()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+    } else {
+      @Suppress("DEPRECATION")
+      overridePendingTransition(0, 0)
+    }
+  }
+
   private fun configureLockscreenAndWake() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       setShowWhenLocked(true)
@@ -109,5 +167,6 @@ class InCallActivity : ComponentActivity() {
           WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
       )
     }
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
 }

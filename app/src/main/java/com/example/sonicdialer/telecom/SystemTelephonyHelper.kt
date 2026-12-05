@@ -2,6 +2,7 @@ package com.example.sonicdialer.telecom
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,12 @@ import android.telecom.VideoProfile
 import android.telephony.PhoneNumberUtils as AndroidPhoneUtils
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+
+sealed class PlaceCallResult {
+  data object Placed : PlaceCallResult()
+  data object DialerFallbackOpened : PlaceCallResult()
+  data class Failed(val reason: String) : PlaceCallResult()
+}
 
 object SystemTelephonyHelper {
 
@@ -62,6 +69,58 @@ object SystemTelephonyHelper {
     return null
   }
 
+  fun canUseFullScreenIntent(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      return nm?.canUseFullScreenIntent() ?: true
+    }
+    return true
+  }
+
+  fun openFullScreenIntentSettings(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      val intent = Intent(
+        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+        Uri.parse("package:${context.packageName}")
+      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return
+    }
+    val fallback = Intent(
+      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+      Uri.parse("package:${context.packageName}")
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(fallback) }
+  }
+
+  fun hasPostNotificationsPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    } else {
+      true
+    }
+  }
+
+  fun isCallableNumber(rawNumber: String?): Boolean {
+    val cleaned = rawNumber?.trim().orEmpty()
+    if (cleaned.isEmpty()) return false
+    val lower = cleaned.lowercase()
+    if (lower == "unknown" || lower == "private" || lower == "private number" ||
+      lower == "withheld" || lower == "anonymous"
+    ) {
+      return false
+    }
+    return cleaned.any { it.isDigit() || it == '*' || it == '#' }
+  }
+
+  fun isAirplaneModeOn(context: Context): Boolean {
+    return Settings.Global.getInt(
+      context.contentResolver,
+      Settings.Global.AIRPLANE_MODE_ON,
+      0
+    ) != 0
+  }
+
   fun isEmergencyNumber(context: Context, number: String): Boolean {
     if (number.isBlank()) return false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -75,20 +134,36 @@ object SystemTelephonyHelper {
     return runCatching { AndroidPhoneUtils.isEmergencyNumber(number) }.getOrDefault(false)
   }
 
-  @SuppressLint("MissingPermission")
   fun placeCall(
     context: Context,
     rawNumber: String,
     phoneAccountHandle: PhoneAccountHandle? = null,
     isVideoCall: Boolean = false
   ): Boolean {
+    return when (placeCallWithStatus(context, rawNumber, phoneAccountHandle, isVideoCall)) {
+      PlaceCallResult.Placed, PlaceCallResult.DialerFallbackOpened -> true
+      is PlaceCallResult.Failed -> false
+    }
+  }
+
+  @SuppressLint("MissingPermission")
+  fun placeCallWithStatus(
+    context: Context,
+    rawNumber: String,
+    phoneAccountHandle: PhoneAccountHandle? = null,
+    isVideoCall: Boolean = false
+  ): PlaceCallResult {
     val cleaned = rawNumber.trim()
-    if (cleaned.isEmpty()) return false
+    if (!isCallableNumber(cleaned)) {
+      return PlaceCallResult.Failed("Invalid or unknown phone number")
+    }
     val uri = Uri.fromParts("tel", cleaned, null)
+    val isEmergency = isEmergencyNumber(context, cleaned)
+
+    val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
 
     // Emergency calls always route safely through TelecomManager / ACTION_DIAL fallback
-    if (isEmergencyNumber(context, cleaned)) {
-      val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+    if (isEmergency) {
       if (telecom != null && hasCallPermission(context)) {
         val extras = Bundle().apply {
           if (phoneAccountHandle != null) {
@@ -99,17 +174,27 @@ object SystemTelephonyHelper {
           telecom.placeCall(uri, extras)
           true
         }.getOrDefault(false)
-        if (placed) return true
+        if (placed) return PlaceCallResult.Placed
       }
-      val emergencyIntent = Intent(Intent.ACTION_DIAL, uri).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      return if (fallbackDialIntent(context, uri)) {
+        PlaceCallResult.DialerFallbackOpened
+      } else {
+        PlaceCallResult.Failed("Unable to open emergency dialer")
       }
-      context.startActivity(emergencyIntent)
-      return true
     }
 
-    val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+    if (isAirplaneModeOn(context)) {
+      return PlaceCallResult.Failed("Turn off Airplane Mode to place calls")
+    }
+
     if (telecom != null && hasCallPermission(context)) {
+      if (hasReadPhoneStatePermission(context)) {
+        val accounts = runCatching { telecom.callCapablePhoneAccounts }.getOrDefault(emptyList())
+        if (accounts.isEmpty()) {
+          return PlaceCallResult.Failed("No active SIM card or calling account available")
+        }
+      }
+
       val extras = Bundle().apply {
         if (phoneAccountHandle != null) {
           putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, phoneAccountHandle)
@@ -120,12 +205,21 @@ object SystemTelephonyHelper {
       }
       return runCatching {
         telecom.placeCall(uri, extras)
-        true
-      }.getOrElse {
-        fallbackDialIntent(context, uri)
+        PlaceCallResult.Placed
+      }.getOrElse { err ->
+        if (err is SecurityException && fallbackDialIntent(context, uri)) {
+          PlaceCallResult.DialerFallbackOpened
+        } else {
+          PlaceCallResult.Failed(err.localizedMessage ?: "Failed to initiate call")
+        }
       }
     }
-    return fallbackDialIntent(context, uri)
+
+    return if (fallbackDialIntent(context, uri)) {
+      PlaceCallResult.DialerFallbackOpened
+    } else {
+      PlaceCallResult.Failed("Call permission missing and dialer fallback unavailable")
+    }
   }
 
   private fun fallbackDialIntent(context: Context, uri: Uri): Boolean {
@@ -155,6 +249,7 @@ object SystemTelephonyHelper {
   }
 
   fun openSmsApp(context: Context, number: String, body: String = "") {
+    if (!isCallableNumber(number)) return
     val uri = Uri.parse("smsto:${Uri.encode(number)}")
     val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
       if (body.isNotBlank()) putExtra("sms_body", body)
@@ -188,5 +283,9 @@ object SystemTelephonyHelper {
 
   fun hasCallPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
+      PackageManager.PERMISSION_GRANTED
+
+  fun hasReadPhoneStatePermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
       PackageManager.PERMISSION_GRANTED
 }

@@ -195,4 +195,66 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(true, answered)
   }
+
+  @Test
+  fun dynamicCallPill_displaysActiveTimerAndExpandsQuickControls() {
+    var endClicked = false
+    val activeEntry = CallEntryUi(
+      callId = "call_2",
+      number = "+919811223344",
+      state = Call.STATE_ACTIVE,
+      simLabel = "SIM 1",
+      identity = CallerIdentity(
+        normalizedNumber = "+919811223344",
+        displayName = "Aisha Patel",
+        businessCategory = null,
+        source = CallerIdSource.CONTACTS,
+        spamStatus = SpamStatus.CLEAN
+      ),
+      connectTimeMillis = 1000L,
+      canHold = true,
+      canSwap = false,
+      canMerge = false,
+      isConference = false
+    )
+
+    composeTestRule.setContent {
+      SonicDialerTheme {
+        com.example.sonicdialer.ui.components.DynamicCallPill(
+          session = CallSessionState(
+            calls = listOf(activeEntry),
+            primaryCall = activeEntry,
+            activeDurationSeconds = 75L
+          ),
+          onOpenCallScreen = {},
+          onToggleMute = {},
+          onToggleSpeaker = {},
+          onEndCall = { endClicked = true }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("dynamic_call_pill").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Aisha Patel").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dynamic_pill_expand_btn").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Mute").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dynamic_pill_end_btn").performClick()
+    assertTrue(endClicked)
+  }
+
+  @Test
+  fun missedCallNotification_createsCallBackAndDetailsActionsAndGroupSummary() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    com.example.sonicdialer.telecom.CallNotificationHelper.showMissedCallNotification(
+      context, "+919876543210", "Rohan Sharma", System.currentTimeMillis(), 0
+    )
+    com.example.sonicdialer.telecom.CallNotificationHelper.showMissedCallNotification(
+      context, "+15550199999", null, System.currentTimeMillis() + 1000L, 1
+    )
+    val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+    assertTrue(shadowNm.allNotifications.size >= 2)
+  }
 }

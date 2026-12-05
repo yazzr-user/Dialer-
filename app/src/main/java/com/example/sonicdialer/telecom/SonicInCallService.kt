@@ -1,5 +1,7 @@
 package com.example.sonicdialer.telecom
 
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.telecom.Call
@@ -8,16 +10,8 @@ import android.telecom.InCallService
 import com.example.sonicdialer.SonicDialerApplication
 import com.example.sonicdialer.data.model.IncomingCallLayout
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 class SonicInCallService : InCallService() {
-
-  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
   private val callManager: SonicCallManager?
     get() = (application as? SonicDialerApplication)?.container?.callManager
@@ -25,26 +19,38 @@ class SonicInCallService : InCallService() {
   override fun onCreate() {
     super.onCreate()
     callManager?.attachService(this)
+    if (calls.isEmpty()) {
+      CallNotificationHelper.cancelCallNotification(this)
+      CallNotificationHelper.cancelRecordingNotification(this)
+    }
   }
 
   override fun onCallAdded(call: Call) {
     super.onCallAdded(call)
-    callManager?.onCallAdded(call)
+    val manager = callManager ?: return
+    manager.onCallAdded(call)
 
     val state = getCallStateCompat(call)
-    serviceScope.launch {
-      val settings = (application as? SonicDialerApplication)
-        ?.container?.preferencesRepository?.settingsFlow?.first()
-      val layout = settings?.incomingCallLayout ?: IncomingCallLayout.COMPACT_FLOATING
-      // For HEADS_UP incoming calls when unlocked, rely on high-priority CallStyle heads-up notification
-      // unless outgoing/active or Compact/Full-Screen presentation is selected.
-      val shouldLaunchUi = state != Call.STATE_RINGING || layout != IncomingCallLayout.HEADS_UP
-      if (shouldLaunchUi) {
-        val intent = Intent(this@SonicInCallService, InCallActivity::class.java).apply {
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        runCatching { startActivity(intent) }
+    val settings = manager.currentSettings
+    val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val isLocked = keyguard?.isKeyguardLocked == true
+
+    // Lockscreen, non-ringing (outgoing/active/SIM pick), and Full-Screen / Compact layouts launch InCallActivity synchronously.
+    // Even if user chose HEADS_UP while unlocked, Telecom notification already carries fullScreenIntent for screen-off/locked fallback.
+    val shouldLaunchUi = isLocked ||
+      state != Call.STATE_RINGING ||
+      settings.incomingCallLayout != IncomingCallLayout.HEADS_UP
+
+    if (shouldLaunchUi) {
+      val intent = Intent(this, InCallActivity::class.java).apply {
+        addFlags(
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            Intent.FLAG_ACTIVITY_NO_USER_ACTION
+        )
       }
+      runCatching { startActivity(intent) }
     }
   }
 
@@ -53,6 +59,7 @@ class SonicInCallService : InCallService() {
     callManager?.onCallRemoved(call)
     if (calls.isEmpty()) {
       stopForeground(STOP_FOREGROUND_REMOVE)
+      CallNotificationHelper.cancelCallNotification(this)
     }
   }
 
@@ -64,7 +71,7 @@ class SonicInCallService : InCallService() {
 
   override fun onDestroy() {
     callManager?.detachService()
-    serviceScope.cancel()
+    CallNotificationHelper.cancelCallNotification(this)
     super.onDestroy()
   }
 

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.sonicdialer.telecom.CallNotificationHelper
 import com.example.sonicdialer.ui.SonicDialerApp
 import com.example.sonicdialer.ui.viewmodel.DialerViewModel
 
@@ -16,7 +17,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    handleDialIntent(intent)
+    handleIncomingIntent(intent)
     setContent {
       SonicDialerApp(viewModel = dialerViewModel)
     }
@@ -25,7 +26,7 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    handleDialIntent(intent)
+    handleIncomingIntent(intent)
   }
 
   override fun onResume() {
@@ -33,16 +34,25 @@ class MainActivity : ComponentActivity() {
     dialerViewModel.refreshSystemData()
   }
 
-  private fun handleDialIntent(intent: Intent?) {
+  private fun handleIncomingIntent(intent: Intent?) {
     if (intent == null) return
-    val action = intent.action
-    if (action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) {
-      val data = intent.data
-      if (data != null && data.scheme == "tel") {
-        val number = data.schemeSpecificPart.orEmpty()
-        if (number.isNotBlank()) {
-          dialerViewModel.setDialedNumber(number)
+    when (intent.action) {
+      Intent.ACTION_DIAL, Intent.ACTION_VIEW -> {
+        val data = intent.data
+        if (data != null && data.scheme == "tel") {
+          val number = data.schemeSpecificPart.orEmpty()
+          if (number.isNotBlank()) {
+            dialerViewModel.setDialedNumber(number)
+          }
         }
+      }
+      CallNotificationHelper.ACTION_OPEN_CALL_DETAILS -> {
+        val notifId = intent.getIntExtra(CallNotificationHelper.EXTRA_NOTIF_ID, -1)
+        if (notifId > 0) {
+          CallNotificationHelper.cancelMissedCallNotification(this, notifId)
+        }
+        val number = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_NUMBER)
+        dialerViewModel.openCallDetails(number)
       }
     }
   }

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.Dialpad
@@ -40,12 +39,15 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +68,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.sonicdialer.data.model.NavLayoutOption
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.ui.components.DynamicCallPill
 import com.example.sonicdialer.ui.screens.ContactsScreen
 import com.example.sonicdialer.ui.screens.DialerScreen
 import com.example.sonicdialer.ui.screens.RecentsScreen
@@ -123,8 +126,12 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
   val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
   val lookupResult by viewModel.lookupResult.collectAsStateWithLifecycle()
   val isLookingUp by viewModel.isLookingUp.collectAsStateWithLifecycle()
+  val callFeedbackMessage by viewModel.callFeedbackMessage.collectAsStateWithLifecycle()
+  val requestedRoute by viewModel.requestedRoute.collectAsStateWithLifecycle()
+  val pendingDetailNumber by viewModel.pendingDetailNumber.collectAsStateWithLifecycle()
 
   var dismissDefaultBanner by remember { mutableStateOf(false) }
+  val snackbarHostState = remember { SnackbarHostState() }
 
   val permissionsLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -171,9 +178,26 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: SonicRoutes.DIALER
 
+    LaunchedEffect(requestedRoute) {
+      val target = requestedRoute ?: return@LaunchedEffect
+      navController.navigate(target) {
+        popUpTo(SonicRoutes.DIALER) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+      }
+      viewModel.consumeRequestedRoute()
+    }
+
+    LaunchedEffect(callFeedbackMessage) {
+      val msg = callFeedbackMessage ?: return@LaunchedEffect
+      snackbarHostState.showSnackbar(msg)
+      viewModel.clearCallFeedback()
+    }
+
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
       contentWindowInsets = WindowInsets.safeDrawing,
+      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
       bottomBar = {
         if (settings.navLayout == NavLayoutOption.BOTTOM_BAR) {
           NavigationBar(
@@ -240,36 +264,25 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
           }
         }
 
-        // Ongoing call return banner when user manually opens main dialer during a call
+        // Dynamic Island-style active call indicator with expandable quick controls
         if (callSession.hasCalls) {
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = sonic.callGreen,
-            modifier = Modifier
-              .widthIn(max = 600.dp)
-              .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 6.dp)
-              .clickable {
-                context.startActivity(
-                  Intent(context, InCallActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                  }
-                )
-              }
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Icon(Icons.Default.PhoneInTalk, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text(
-                text = "Active call: ${callSession.primaryCall?.identity?.displayName ?: callSession.primaryCall?.number ?: ""} • Tap to return",
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.Black
+          DynamicCallPill(
+            session = callSession,
+            onOpenCallScreen = {
+              context.startActivity(
+                Intent(context, InCallActivity::class.java).apply {
+                  addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                      Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                      Intent.FLAG_ACTIVITY_SINGLE_TOP
+                  )
+                }
               )
-            }
-          }
+            },
+            onToggleMute = viewModel::toggleCallMute,
+            onToggleSpeaker = viewModel::toggleCallSpeaker,
+            onEndCall = viewModel::endActiveCall
+          )
         }
 
         // Default Phone Role Banner
@@ -355,6 +368,8 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                 hasCallLogPermission = hasCallLogPerm,
                 sims = sims,
                 settings = settings,
+                pendingDetailNumber = pendingDetailNumber,
+                onConsumePendingDetailNumber = viewModel::consumePendingDetailNumber,
                 onSelectFilter = viewModel::setCallLogFilter,
                 onSearchChange = viewModel::setCallLogSearch,
                 onRequestPermission = requestCorePermissions,

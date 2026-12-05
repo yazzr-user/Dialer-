@@ -6,12 +6,15 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.net.Uri
+import android.telecom.Call
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import com.example.MainActivity
 import com.example.R
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
+import java.text.DateFormat
+import java.util.Date
 
 object CallNotificationHelper {
   const val CHANNEL_INCOMING = "sonic_incoming_calls"
@@ -23,7 +26,13 @@ object CallNotificationHelper {
   const val NOTIF_ID_CALL = 1001
   const val NOTIF_ID_RECORDING = 1002
   const val NOTIF_ID_MISSED_BASE = 2000
+  const val NOTIF_ID_MISSED_SUMMARY = 2999
   const val NOTIF_ID_REMINDER_BASE = 3000
+
+  const val GROUP_MISSED_CALLS = "com.example.sonicdialer.GROUP_MISSED_CALLS"
+  const val ACTION_OPEN_CALL_DETAILS = "com.example.sonicdialer.ACTION_OPEN_CALL_DETAILS"
+  const val EXTRA_CALL_NUMBER = "extra_call_number"
+  const val EXTRA_NOTIF_ID = "extra_notif_id"
 
   fun ensureChannels(context: Context) {
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -33,9 +42,11 @@ object CallNotificationHelper {
       "Incoming Calls",
       NotificationManager.IMPORTANCE_HIGH
     ).apply {
-      description = "High-priority incoming call heads-up and controls"
+      description = "High-priority incoming call heads-up and full-screen controls"
       setShowBadge(false)
       lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+      enableVibration(false)
+      setSound(null, null)
     }
 
     val ongoing = NotificationChannel(
@@ -45,6 +56,7 @@ object CallNotificationHelper {
     ).apply {
       description = "Lightweight ongoing call status and controls"
       setShowBadge(false)
+      lockscreenVisibility = Notification.VISIBILITY_PUBLIC
       setSound(null, null)
     }
 
@@ -53,7 +65,8 @@ object CallNotificationHelper {
       "Missed Calls",
       NotificationManager.IMPORTANCE_DEFAULT
     ).apply {
-      description = "Missed call alerts with quick call back"
+      description = "Missed call alerts with quick call back and details"
+      setShowBadge(true)
     }
 
     val recording = NotificationChannel(
@@ -80,26 +93,43 @@ object CallNotificationHelper {
     context: Context,
     callerName: String,
     phoneNumber: String,
-    isIncomingRinging: Boolean,
+    callState: Int,
     isMuted: Boolean,
     simLabel: String?,
-    callerIdSubtitle: String?
+    callerIdSubtitle: String?,
+    connectTimeMillis: Long = 0L
   ): Notification {
     ensureChannels(context)
 
     val callUiIntent = Intent(context, InCallActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+        Intent.FLAG_ACTIVITY_SINGLE_TOP
     }
     val callPendingIntent = PendingIntent.getActivity(
       context, 10, callUiIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
+    val displayTitle = callerName.ifBlank { phoneNumber.ifBlank { "Unknown Caller" } }
     val person = Person.Builder()
-      .setName(callerName.ifBlank { phoneNumber.ifBlank { "Unknown Caller" } })
+      .setName(displayTitle)
       .build()
 
-    val subText = listOfNotNull(simLabel, callerIdSubtitle).joinToString(" • ").ifBlank { null }
+    val isIncomingRinging = callState == Call.STATE_RINGING
+    val stateLabel = when (callState) {
+      Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_NEW -> "Calling..."
+      Call.STATE_SELECT_PHONE_ACCOUNT -> "Choose SIM..."
+      Call.STATE_HOLDING -> "On hold"
+      Call.STATE_DISCONNECTING -> "Ending call..."
+      Call.STATE_ACTIVE -> "Ongoing call"
+      else -> "Call in progress"
+    }
+    val subText = listOfNotNull(
+      if (!isIncomingRinging) stateLabel else null,
+      simLabel,
+      callerIdSubtitle
+    ).joinToString(" • ").ifBlank { null }
 
     if (isIncomingRinging) {
       val answerIntent = PendingIntent.getBroadcast(
@@ -114,8 +144,8 @@ object CallNotificationHelper {
       )
       val style = NotificationCompat.CallStyle.forIncomingCall(person, declineIntent, answerIntent)
       return NotificationCompat.Builder(context, CHANNEL_INCOMING)
-        .setSmallIcon(R.drawable.ic_launcher_foreground)
-        .setContentTitle(callerName.ifBlank { phoneNumber })
+        .setSmallIcon(R.drawable.ic_call_handset)
+        .setContentTitle(displayTitle)
         .setContentText(subText ?: phoneNumber)
         .setPriority(NotificationCompat.PRIORITY_MAX)
         .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -142,61 +172,179 @@ object CallNotificationHelper {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
       val style = NotificationCompat.CallStyle.forOngoingCall(person, endIntent)
-      return NotificationCompat.Builder(context, CHANNEL_ONGOING)
-        .setSmallIcon(R.drawable.ic_launcher_foreground)
-        .setContentTitle(callerName.ifBlank { phoneNumber })
-        .setContentText(subText ?: "Call in progress")
+      val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING)
+        .setSmallIcon(R.drawable.ic_call_handset)
+        .setContentTitle(displayTitle)
+        .setContentText(subText ?: stateLabel)
         .setPriority(NotificationCompat.PRIORITY_LOW)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setOngoing(true)
-        .setUsesChronometer(true)
-        // Opens compact InCallActivity instead of dragging user into dialer home screen
         .setContentIntent(callPendingIntent)
-        .addAction(
-          0,
-          if (isMuted) "Unmute" else "Mute",
-          muteIntent
-        )
-        .addAction(
-          0,
-          "Speaker",
-          speakerIntent
-        )
+        .addAction(0, if (isMuted) "Unmute" else "Mute", muteIntent)
+        .addAction(0, "Speaker", speakerIntent)
         .setStyle(style)
-        .build()
+
+      if (callState == Call.STATE_ACTIVE && connectTimeMillis > 0L) {
+        builder.setWhen(connectTimeMillis).setUsesChronometer(true).setShowWhen(true)
+      } else {
+        builder.setUsesChronometer(false)
+      }
+      return builder.build()
     }
   }
 
-  fun showMissedCallNotification(context: Context, number: String, displayName: String?) {
+  fun missedNotificationIdFor(number: String, timestampMillis: Long): Int {
+    val key = if (SystemTelephonyHelper.isCallableNumber(number)) {
+      number.trim()
+    } else {
+      "unknown_${timestampMillis / 1000L}"
+    }
+    return NOTIF_ID_MISSED_BASE + (key.hashCode() and 0x3FF)
+  }
+
+  fun showMissedCallNotification(
+    context: Context,
+    number: String,
+    displayName: String?,
+    timestampMillis: Long = System.currentTimeMillis(),
+    simSlot: Int = -1
+  ) {
     ensureChannels(context)
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    val openIntent = PendingIntent.getActivity(
-      context, 20,
+
+    val callable = SystemTelephonyHelper.isCallableNumber(number)
+    val notifId = missedNotificationIdFor(number, timestampMillis)
+    val reqBase = notifId * 10
+
+    val titleLabel = if (!displayName.isNullOrBlank()) {
+      displayName
+    } else if (callable) {
+      number
+    } else {
+      "Unknown number"
+    }
+    val timeLabel = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(timestampMillis))
+    val contentLine = if (!displayName.isNullOrBlank() && callable) {
+      "$number • $timeLabel"
+    } else {
+      "Missed call • $timeLabel"
+    }
+
+    val openDetailsIntent = PendingIntent.getActivity(
+      context,
+      reqBase + 1,
       Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
-      },
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-    val callBackIntent = PendingIntent.getBroadcast(
-      context, number.hashCode(),
-      Intent(context, CallNotificationActionReceiver::class.java).apply {
-        action = CallNotificationActionReceiver.ACTION_CALL_BACK
-        putExtra(CallNotificationActionReceiver.EXTRA_NUMBER, number)
+        action = ACTION_OPEN_CALL_DETAILS
+        putExtra(EXTRA_CALL_NUMBER, number)
+        putExtra(EXTRA_NOTIF_ID, notifId)
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       },
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val notif = NotificationCompat.Builder(context, CHANNEL_MISSED)
-      .setSmallIcon(R.drawable.ic_launcher_foreground)
-      .setContentTitle("Missed call")
-      .setContentText(displayName?.takeIf { it.isNotBlank() } ?: number)
+    val builder = NotificationCompat.Builder(context, CHANNEL_MISSED)
+      .setSmallIcon(R.drawable.ic_call_handset)
+      .setContentTitle("Missed call: $titleLabel")
+      .setContentText(contentLine)
+      .setWhen(timestampMillis)
+      .setShowWhen(true)
       .setAutoCancel(true)
-      .setContentIntent(openIntent)
-      .addAction(0, "Call back", callBackIntent)
+      .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setGroup(GROUP_MISSED_CALLS)
+      .setContentIntent(openDetailsIntent)
+
+    if (callable) {
+      val callBackPendingIntent = PendingIntent.getActivity(
+        context,
+        reqBase + 2,
+        Intent(context, CallBackBridgeActivity::class.java).apply {
+          action = CallBackBridgeActivity.ACTION_CALL_BACK
+          putExtra(CallBackBridgeActivity.EXTRA_NUMBER, number)
+          putExtra(CallBackBridgeActivity.EXTRA_NOTIF_ID, notifId)
+          if (simSlot >= 0) putExtra(CallBackBridgeActivity.EXTRA_SIM_SLOT, simSlot)
+          flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      builder.addAction(0, "Call Back", callBackPendingIntent)
+
+      val messagePendingIntent = PendingIntent.getActivity(
+        context,
+        reqBase + 3,
+        Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(number)}")).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      builder.addAction(0, "Message", messagePendingIntent)
+    }
+
+    builder.addAction(0, "Open Details", openDetailsIntent)
+
+    nm.notify(notifId, builder.build())
+    updateMissedCallGroupSummary(context, nm)
+  }
+
+  private fun updateMissedCallGroupSummary(context: Context, nm: NotificationManager) {
+    val activeMissed = runCatching {
+      nm.activeNotifications.filter {
+        it.id != NOTIF_ID_MISSED_SUMMARY && it.notification.group == GROUP_MISSED_CALLS
+      }
+    }.getOrDefault(emptyList())
+
+    if (activeMissed.size < 2) {
+      nm.cancel(NOTIF_ID_MISSED_SUMMARY)
+      return
+    }
+
+    val openSummaryIntent = PendingIntent.getActivity(
+      context,
+      NOTIF_ID_MISSED_SUMMARY * 10,
+      Intent(context, MainActivity::class.java).apply {
+        action = ACTION_OPEN_CALL_DETAILS
+        putExtra(EXTRA_CALL_NUMBER, "")
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      },
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val inboxStyle = NotificationCompat.InboxStyle()
+      .setBigContentTitle("${activeMissed.size} missed calls")
+    activeMissed.take(5).forEach { sbn ->
+      val title = sbn.notification.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+      if (!title.isNullOrBlank()) {
+        inboxStyle.addLine(title)
+      }
+    }
+
+    val summary = NotificationCompat.Builder(context, CHANNEL_MISSED)
+      .setSmallIcon(R.drawable.ic_call_handset)
+      .setContentTitle("${activeMissed.size} missed calls")
+      .setContentText("Tap to view missed calls in Recents")
+      .setStyle(inboxStyle)
+      .setGroup(GROUP_MISSED_CALLS)
+      .setGroupSummary(true)
+      .setAutoCancel(true)
+      .setContentIntent(openSummaryIntent)
       .build()
 
-    nm.notify(NOTIF_ID_MISSED_BASE + (number.hashCode() and 0xFF), notif)
+    nm.notify(NOTIF_ID_MISSED_SUMMARY, summary)
+  }
+
+  fun cancelMissedCallNotification(context: Context, notifId: Int) {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    if (notifId > 0) {
+      nm.cancel(notifId)
+    }
+    updateMissedCallGroupSummary(context, nm)
+  }
+
+  fun cancelCallNotification(context: Context) {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    nm.cancel(NOTIF_ID_CALL)
   }
 
   fun showRecordingNotification(context: Context, target: String) {
