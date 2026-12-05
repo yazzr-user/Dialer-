@@ -4,10 +4,14 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
+import androidx.core.app.ServiceCompat
+import com.example.MainActivity
 import com.example.sonicdialer.SonicDialerApplication
+import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.IncomingCallLayout
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
 
@@ -25,6 +29,19 @@ class SonicInCallService : InCallService() {
     }
   }
 
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    callManager?.attachService(this)
+    return START_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    super.onTaskRemoved(rootIntent)
+    // Swiping the app from Recents must never cancel an active call notification or drop foreground state.
+    if (calls.isNotEmpty()) {
+      callManager?.refreshActiveNotification()
+    }
+  }
+
   override fun onCallAdded(call: Call) {
     super.onCallAdded(call)
     val manager = callManager ?: return
@@ -34,12 +51,20 @@ class SonicInCallService : InCallService() {
     val settings = manager.currentSettings
     val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     val isLocked = keyguard?.isKeyguardLocked == true
+    val hasOverlay = Settings.canDrawOverlays(this)
+    val isFullScreenMode = settings.callDisplayMode == CallDisplayMode.FULL_SCREEN
 
-    // Lockscreen, non-ringing (outgoing/active/SIM pick), and Full-Screen / Compact layouts launch InCallActivity synchronously.
-    // Even if user chose HEADS_UP while unlocked, Telecom notification already carries fullScreenIntent for screen-off/locked fallback.
-    val shouldLaunchUi = isLocked ||
-      state != Call.STATE_RINGING ||
-      settings.incomingCallLayout != IncomingCallLayout.HEADS_UP
+    val shouldLaunchUi = when {
+      isLocked -> true
+      state == Call.STATE_SELECT_PHONE_ACCOUNT -> true
+      isFullScreenMode -> settings.incomingCallLayout != IncomingCallLayout.HEADS_UP || state != Call.STATE_RINGING
+      else -> {
+        // Dynamic Island Mode:
+        // If overlay permission is granted while unlocked, FloatingCallPillOverlay handles incoming/outgoing over any app/game.
+        // Without overlay permission, show translucent compact InCallActivity over external apps (unless user is already in Sonic Dialer for outgoing).
+        !hasOverlay && (state == Call.STATE_RINGING || !MainActivity.isForeground)
+      }
+    }
 
     if (shouldLaunchUi) {
       val intent = Intent(this, InCallActivity::class.java).apply {
@@ -58,7 +83,7 @@ class SonicInCallService : InCallService() {
     super.onCallRemoved(call)
     callManager?.onCallRemoved(call)
     if (calls.isEmpty()) {
-      stopForeground(STOP_FOREGROUND_REMOVE)
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
       CallNotificationHelper.cancelCallNotification(this)
     }
   }

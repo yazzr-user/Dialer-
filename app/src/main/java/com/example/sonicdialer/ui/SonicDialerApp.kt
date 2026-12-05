@@ -111,6 +111,7 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
   val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
   val contactsSearch by viewModel.contactsSearch.collectAsStateWithLifecycle()
   val t9Matches by viewModel.t9Matches.collectAsStateWithLifecycle()
+  val allCallLogs by viewModel.callLog.collectAsStateWithLifecycle()
   val callLogs by viewModel.filteredCallLog.collectAsStateWithLifecycle()
   val callLogFilter by viewModel.callLogFilter.collectAsStateWithLifecycle()
   val callLogSearch by viewModel.callLogSearch.collectAsStateWithLifecycle()
@@ -281,7 +282,9 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
             },
             onToggleMute = viewModel::toggleCallMute,
             onToggleSpeaker = viewModel::toggleCallSpeaker,
-            onEndCall = viewModel::endActiveCall
+            onEndCall = viewModel::endActiveCall,
+            onAnswer = viewModel::answerIncomingCall,
+            onDecline = viewModel::declineIncomingCall
           )
         }
 
@@ -333,6 +336,7 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                 dialedDigits = dialedDigits,
                 contacts = allContacts,
                 t9Matches = t9Matches,
+                recentCalls = remember(allCallLogs) { allCallLogs.take(25) },
                 contactPreferences = contactPrefs,
                 sims = sims,
                 selectedSimSlot = selectedSim,

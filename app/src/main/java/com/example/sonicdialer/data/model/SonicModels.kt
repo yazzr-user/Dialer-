@@ -29,6 +29,11 @@ enum class FontChoice(val label: String) {
   SYSTEM("System Default")
 }
 
+enum class CallDisplayMode(val label: String, val description: String) {
+  FULL_SCREEN("Full-Screen", "Classic edge-to-edge incoming and ongoing call screens"),
+  DYNAMIC_ISLAND("Dynamic Island", "Compact floating call pill that keeps games and apps clear")
+}
+
 enum class IncomingCallLayout(val label: String, val description: String) {
   COMPACT_FLOATING("Compact Floating", "Game-friendly card that keeps your active app visible"),
   HEADS_UP("Heads-Up Banner", "Minimal top pill banner for quick non-intrusive actions"),
@@ -145,8 +150,9 @@ data class SonicSettings(
   val keypadSpacing: KeypadSpacing = KeypadSpacing.BALANCED,
   val numberFont: FontChoice = FontChoice.SPACE_GROTESK,
   val contactFont: FontChoice = FontChoice.PLUS_JAKARTA,
+  val callDisplayMode: CallDisplayMode = CallDisplayMode.FULL_SCREEN,
   val incomingCallLayout: IncomingCallLayout = IncomingCallLayout.FULL_SCREEN,
-  val ongoingCallLayout: OngoingCallLayout = OngoingCallLayout.MINIMAL_PILL,
+  val ongoingCallLayout: OngoingCallLayout = OngoingCallLayout.EXPANDED_CARD,
   val floatingCallPillEnabled: Boolean = true,
   val avatarShape: AvatarShapeOption = AvatarShapeOption.CIRCLE,
   val navLayout: NavLayoutOption = NavLayoutOption.BOTTOM_BAR,

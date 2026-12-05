@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.sonicdialer.data.model.AnimationSpeedOption
 import com.example.sonicdialer.data.model.AnswerGestureMode
 import com.example.sonicdialer.data.model.AvatarShapeOption
+import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.CallWallpaperOption
 import com.example.sonicdialer.data.model.DeclineGestureMode
 import com.example.sonicdialer.data.model.DualSimMode
@@ -45,6 +46,7 @@ class SonicPreferencesRepository(private val context: Context) {
     val KEYPAD_SPACING = stringPreferencesKey("keypad_spacing")
     val NUMBER_FONT = stringPreferencesKey("number_font")
     val CONTACT_FONT = stringPreferencesKey("contact_font")
+    val CALL_DISPLAY_MODE = stringPreferencesKey("call_display_mode")
     val INCOMING_LAYOUT = stringPreferencesKey("incoming_layout")
     val ONGOING_LAYOUT = stringPreferencesKey("ongoing_layout")
     val FLOATING_PILL = booleanPreferencesKey("floating_pill_enabled")
@@ -94,8 +96,9 @@ class SonicPreferencesRepository(private val context: Context) {
         keypadSpacing = enumOrDefault(prefs[Keys.KEYPAD_SPACING], KeypadSpacing.BALANCED),
         numberFont = enumOrDefault(prefs[Keys.NUMBER_FONT], FontChoice.SPACE_GROTESK),
         contactFont = enumOrDefault(prefs[Keys.CONTACT_FONT], FontChoice.PLUS_JAKARTA),
+        callDisplayMode = enumOrDefault(prefs[Keys.CALL_DISPLAY_MODE], CallDisplayMode.FULL_SCREEN),
         incomingCallLayout = enumOrDefault(prefs[Keys.INCOMING_LAYOUT], IncomingCallLayout.FULL_SCREEN),
-        ongoingCallLayout = enumOrDefault(prefs[Keys.ONGOING_LAYOUT], OngoingCallLayout.MINIMAL_PILL),
+        ongoingCallLayout = enumOrDefault(prefs[Keys.ONGOING_LAYOUT], OngoingCallLayout.EXPANDED_CARD),
         floatingCallPillEnabled = prefs[Keys.FLOATING_PILL] ?: true,
         avatarShape = enumOrDefault(prefs[Keys.AVATAR_SHAPE], AvatarShapeOption.CIRCLE),
         navLayout = enumOrDefault(prefs[Keys.NAV_LAYOUT], NavLayoutOption.BOTTOM_BAR),
@@ -141,8 +144,9 @@ class SonicPreferencesRepository(private val context: Context) {
         keypadSpacing = enumOrDefault(prefs[Keys.KEYPAD_SPACING], KeypadSpacing.BALANCED),
         numberFont = enumOrDefault(prefs[Keys.NUMBER_FONT], FontChoice.SPACE_GROTESK),
         contactFont = enumOrDefault(prefs[Keys.CONTACT_FONT], FontChoice.PLUS_JAKARTA),
+        callDisplayMode = enumOrDefault(prefs[Keys.CALL_DISPLAY_MODE], CallDisplayMode.FULL_SCREEN),
         incomingCallLayout = enumOrDefault(prefs[Keys.INCOMING_LAYOUT], IncomingCallLayout.FULL_SCREEN),
-        ongoingCallLayout = enumOrDefault(prefs[Keys.ONGOING_LAYOUT], OngoingCallLayout.MINIMAL_PILL),
+        ongoingCallLayout = enumOrDefault(prefs[Keys.ONGOING_LAYOUT], OngoingCallLayout.EXPANDED_CARD),
         floatingCallPillEnabled = prefs[Keys.FLOATING_PILL] ?: true,
         avatarShape = enumOrDefault(prefs[Keys.AVATAR_SHAPE], AvatarShapeOption.CIRCLE),
         navLayout = enumOrDefault(prefs[Keys.NAV_LAYOUT], NavLayoutOption.BOTTOM_BAR),
@@ -184,6 +188,7 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.KEYPAD_SPACING] = next.keypadSpacing.name
       prefs[Keys.NUMBER_FONT] = next.numberFont.name
       prefs[Keys.CONTACT_FONT] = next.contactFont.name
+      prefs[Keys.CALL_DISPLAY_MODE] = next.callDisplayMode.name
       prefs[Keys.INCOMING_LAYOUT] = next.incomingCallLayout.name
       prefs[Keys.ONGOING_LAYOUT] = next.ongoingCallLayout.name
       prefs[Keys.FLOATING_PILL] = next.floatingCallPillEnabled

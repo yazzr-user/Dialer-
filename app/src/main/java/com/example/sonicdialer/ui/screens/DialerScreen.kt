@@ -1,5 +1,7 @@
 package com.example.sonicdialer.ui.screens
 
+import android.provider.CallLog
+import android.text.format.DateUtils
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -26,6 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.PersonAdd
@@ -56,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
+import com.example.sonicdialer.data.model.CallLogItem
 import com.example.sonicdialer.data.model.ContactItem
 import com.example.sonicdialer.data.model.SimAccountInfo
 import com.example.sonicdialer.data.model.SonicSettings
@@ -97,6 +103,7 @@ fun DialerScreen(
   onPlaceCall: (String, Int?, Boolean, (List<SimAccountInfo>) -> Unit) -> Unit,
   onSpeedDial: (Int) -> Boolean,
   onSaveContact: (String, List<String>) -> Unit,
+  recentCalls: List<CallLogItem> = emptyList(),
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -124,47 +131,93 @@ fun DialerScreen(
         .widthIn(max = 560.dp)
     ) {
       if (dialedDigits.isEmpty()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+          modifier = Modifier.fillMaxSize(),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
+        ) {
           if (favorites.isNotEmpty()) {
-            Text(
-              text = "Favourites",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
-            )
-            LazyRow(
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              contentPadding = PaddingValues(end = 8.dp)
-            ) {
-              items(favorites, key = { it.id }) { contact ->
-                FavouriteQuickTile(
-                  contact = contact,
-                  onCall = {
-                    if (contact.primaryNumber.isNotEmpty()) {
-                      onPlaceCall(contact.primaryNumber, null, false) {
-                        simChooserForNumber = contact.primaryNumber to false
+            item(key = "favourites_header") {
+              Text(
+                text = "Favourites",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+              )
+              LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(end = 8.dp, bottom = 8.dp)
+              ) {
+                items(favorites, key = { it.id }) { contact ->
+                  FavouriteQuickTile(
+                    contact = contact,
+                    onCall = {
+                      if (contact.primaryNumber.isNotEmpty()) {
+                        onPlaceCall(contact.primaryNumber, null, false) {
+                          simChooserForNumber = contact.primaryNumber to false
+                        }
+                      }
+                    },
+                    onMessage = {
+                      if (contact.primaryNumber.isNotEmpty()) {
+                        SystemTelephonyHelper.openSmsApp(context, contact.primaryNumber)
                       }
                     }
-                  },
-                  onMessage = {
-                    if (contact.primaryNumber.isNotEmpty()) {
-                      SystemTelephonyHelper.openSmsApp(context, contact.primaryNumber)
-                    }
-                  }
-                )
+                  )
+                }
               }
             }
-          } else {
-            Box(
-              modifier = Modifier.fillMaxSize(),
-              contentAlignment = Alignment.Center
-            ) {
+          }
+
+          if (recentCalls.isNotEmpty()) {
+            item(key = "recent_calls_header") {
               Text(
-                text = "Tap digits to dial or use T9 smart search",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Recent Calls",
+                style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
               )
+            }
+            items(recentCalls, key = { it.id }) { callItem ->
+              DialerRecentCallRow(
+                item = callItem,
+                settings = settings,
+                onTapRow = {
+                  if (SystemTelephonyHelper.isCallableNumber(callItem.number)) {
+                    onPlaceCall(callItem.number, null, false) {
+                      simChooserForNumber = callItem.number to false
+                    }
+                  }
+                },
+                onLongPressRow = {
+                  if (SystemTelephonyHelper.isCallableNumber(callItem.number)) {
+                    onSelectNumber(callItem.number)
+                  }
+                },
+                onDirectCall = {
+                  if (SystemTelephonyHelper.isCallableNumber(callItem.number)) {
+                    onPlaceCall(callItem.number, null, false) {
+                      simChooserForNumber = callItem.number to false
+                    }
+                  }
+                }
+              )
+            }
+          } else if (favorites.isEmpty()) {
+            item(key = "empty_prompt") {
+              Box(
+                modifier = Modifier
+                  .fillParentMaxSize()
+                  .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text(
+                  text = "Tap digits to dial or use T9 smart search",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center
+                )
+              }
             }
           }
         }
@@ -561,6 +614,102 @@ private fun FavouriteQuickTile(
           Icon(Icons.AutoMirrored.Filled.Message, contentDescription = "SMS", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
       }
+    }
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DialerRecentCallRow(
+  item: CallLogItem,
+  settings: SonicSettings,
+  onTapRow: () -> Unit,
+  onLongPressRow: () -> Unit,
+  onDirectCall: () -> Unit
+) {
+  val sonic = LocalSonicColors.current
+  val isMissedOrRejected = item.callType == CallLog.Calls.MISSED_TYPE ||
+    item.callType == CallLog.Calls.REJECTED_TYPE
+  val title = item.cachedName?.takeIf { it.isNotBlank() } ?: item.number
+  val callIcon = when (item.callType) {
+    CallLog.Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Filled.CallMade
+    CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE -> Icons.AutoMirrored.Filled.CallMissed
+    else -> Icons.AutoMirrored.Filled.CallReceived
+  }
+  val timeText = remember(item.dateMillis) {
+    DateUtils.getRelativeTimeSpanString(
+      item.dateMillis,
+      System.currentTimeMillis(),
+      DateUtils.MINUTE_IN_MILLIS,
+      DateUtils.FORMAT_ABBREV_RELATIVE
+    ).toString()
+  }
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp))
+      .combinedClickable(
+        onClick = onTapRow,
+        onLongClick = onLongPressRow
+      )
+      .padding(horizontal = 8.dp, vertical = 7.dp),
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    ContactAvatar(
+      name = title,
+      photoUri = item.photoUri,
+      size = 38.dp
+    )
+    Spacer(Modifier.width(12.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontFamily = if (!item.cachedName.isNullOrBlank()) {
+          settings.contactFont.toFontFamily()
+        } else {
+          settings.numberFont.toFontFamily()
+        },
+        color = if (isMissedOrRejected) sonic.declineRed else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+      ) {
+        Icon(
+          imageVector = callIcon,
+          contentDescription = null,
+          tint = if (isMissedOrRejected) sonic.declineRed else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(13.dp)
+        )
+        Text(
+          text = buildString {
+            append(timeText)
+            item.simDisplayLabel?.let { append(" • $it") }
+            if (!item.cachedName.isNullOrBlank() && item.number.isNotBlank()) {
+              append(" • ${item.number}")
+            }
+          },
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+    }
+    IconButton(
+      onClick = onDirectCall,
+      modifier = Modifier.size(48.dp)
+    ) {
+      Icon(
+        imageVector = Icons.Default.Call,
+        contentDescription = "Call $title",
+        tint = sonic.callGreen,
+        modifier = Modifier.size(20.dp)
+      )
     }
   }
 }

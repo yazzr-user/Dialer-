@@ -38,7 +38,8 @@ class InCallActivity : ComponentActivity() {
     val prefsRepo = app.container.preferencesRepository
     val simRepo = app.container.simRepository
 
-    // Dismiss immediately if launched without any active Telecom calls
+    // Reconcile with InCallService.calls in case activity was recreated during an active call
+    callManager.reconcileActiveCalls()
     if (!callManager.sessionState.value.hasCalls) {
       finishImmediately()
       return
@@ -49,7 +50,7 @@ class InCallActivity : ComponentActivity() {
       val session by callManager.sessionState.collectAsStateWithLifecycle()
       val recordingState by callManager.recordingManager.state.collectAsStateWithLifecycle()
       val sims = remember(settings) { simRepo.getActiveSims(settings) }
-      val isLocked = remember {
+      val isLocked = remember(session.primaryCall?.callId) {
         (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
       }
 
@@ -123,6 +124,7 @@ class InCallActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     val callManager = (application as? SonicDialerApplication)?.container?.callManager
+    callManager?.reconcileActiveCalls()
     callManager?.setInCallActivityForeground(true)
     if (callManager != null && !callManager.sessionState.value.hasCalls) {
       finishImmediately()

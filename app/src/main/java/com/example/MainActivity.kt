@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.sonicdialer.SonicDialerApplication
 import com.example.sonicdialer.telecom.CallNotificationHelper
 import com.example.sonicdialer.ui.SonicDialerApp
 import com.example.sonicdialer.ui.viewmodel.DialerViewModel
@@ -29,9 +30,20 @@ class MainActivity : ComponentActivity() {
     handleIncomingIntent(intent)
   }
 
+  override fun onStart() {
+    super.onStart()
+    isForeground = true
+  }
+
   override fun onResume() {
     super.onResume()
     dialerViewModel.refreshSystemData()
+    (application as? SonicDialerApplication)?.container?.callManager?.reconcileActiveCalls()
+  }
+
+  override fun onStop() {
+    isForeground = false
+    super.onStop()
   }
 
   private fun handleIncomingIntent(intent: Intent?) {
@@ -55,5 +67,11 @@ class MainActivity : ComponentActivity() {
         dialerViewModel.openCallDetails(number)
       }
     }
+  }
+
+  companion object {
+    @Volatile
+    var isForeground: Boolean = false
+      private set
   }
 }

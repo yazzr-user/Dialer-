@@ -3,13 +3,16 @@ package com.example
 import android.telecom.Call
 import com.example.sonicdialer.data.local.BlockedRuleEntity
 import com.example.sonicdialer.data.model.BlockRuleType
+import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.ContactItem
 import com.example.sonicdialer.data.model.ContactPhoneEntry
 import com.example.sonicdialer.data.model.IncomingCallLayout
+import com.example.sonicdialer.data.model.OngoingCallLayout
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
 import com.example.sonicdialer.sonicdialer.ui.call.AccidentalTouchMath
 import com.example.sonicdialer.telecom.CallNotificationHelper
+import com.example.sonicdialer.telecom.CallRingtonePlayer
 import com.example.sonicdialer.telecom.FloatingCallPillOverlay
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.util.PhoneNumberUtils
@@ -96,7 +99,9 @@ class SonicDialerUnitTest {
   fun defaultSettings_useSuperAmoledAndReliableFullScreenIncoming() {
     val defaults = SonicSettings()
     assertEquals(SonicThemeMode.SUPER_AMOLED, defaults.themeMode)
+    assertEquals(CallDisplayMode.FULL_SCREEN, defaults.callDisplayMode)
     assertEquals(IncomingCallLayout.FULL_SCREEN, defaults.incomingCallLayout)
+    assertEquals(OngoingCallLayout.EXPANDED_CARD, defaults.ongoingCallLayout)
     assertTrue(defaults.floatingCallPillEnabled)
     assertTrue(defaults.preventBackgroundDismiss)
     assertTrue(defaults.lockControlsInGame)
@@ -124,11 +129,52 @@ class SonicDialerUnitTest {
   }
 
   @Test
-  fun floatingPillStatus_distinguishesDialingHoldingAndActiveTimer() {
+  fun floatingPillStatus_distinguishesRingingDialingHoldingAndActiveTimer() {
+    assertEquals("Incoming call", FloatingCallPillOverlay.formatStatusText(Call.STATE_RINGING, 0))
     assertEquals("Calling...", FloatingCallPillOverlay.formatStatusText(Call.STATE_DIALING, 0))
     assertEquals("Calling...", FloatingCallPillOverlay.formatStatusText(Call.STATE_CONNECTING, 0))
     assertEquals("On hold", FloatingCallPillOverlay.formatStatusText(Call.STATE_HOLDING, 12))
     assertEquals("Ending...", FloatingCallPillOverlay.formatStatusText(Call.STATE_DISCONNECTING, 12))
     assertEquals("00:42", FloatingCallPillOverlay.formatStatusText(Call.STATE_ACTIVE, 42))
+  }
+
+  @Test
+  fun ringtoneSelection_prefersContactThenVipGroupThenAppDefault() {
+    assertEquals(
+      "content://contact/tone",
+      CallRingtonePlayer.selectCustomRingtoneCandidate(
+        contactUri = "content://contact/tone",
+        vipGroupUri = "content://vip/tone",
+        defaultAppUri = "content://app/tone",
+        isVip = true
+      )
+    )
+    assertEquals(
+      "content://vip/tone",
+      CallRingtonePlayer.selectCustomRingtoneCandidate(
+        contactUri = "",
+        vipGroupUri = "content://vip/tone",
+        defaultAppUri = "content://app/tone",
+        isVip = true
+      )
+    )
+    assertEquals(
+      "content://app/tone",
+      CallRingtonePlayer.selectCustomRingtoneCandidate(
+        contactUri = "",
+        vipGroupUri = "content://vip/tone",
+        defaultAppUri = "content://app/tone",
+        isVip = false
+      )
+    )
+    assertEquals(
+      null,
+      CallRingtonePlayer.selectCustomRingtoneCandidate(
+        contactUri = "",
+        vipGroupUri = "",
+        defaultAppUri = "",
+        isVip = false
+      )
+    )
   }
 }

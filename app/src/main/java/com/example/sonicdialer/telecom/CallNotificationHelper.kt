@@ -52,11 +52,12 @@ object CallNotificationHelper {
     val ongoing = NotificationChannel(
       CHANNEL_ONGOING,
       "Ongoing Calls",
-      NotificationManager.IMPORTANCE_LOW
+      NotificationManager.IMPORTANCE_DEFAULT
     ).apply {
-      description = "Lightweight ongoing call status and controls"
+      description = "Persistent ongoing call status, timer, and quick controls"
       setShowBadge(false)
       lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+      enableVibration(false)
       setSound(null, null)
     }
 
@@ -95,9 +96,11 @@ object CallNotificationHelper {
     phoneNumber: String,
     callState: Int,
     isMuted: Boolean,
+    isSpeakerOn: Boolean,
     simLabel: String?,
     callerIdSubtitle: String?,
-    connectTimeMillis: Long = 0L
+    connectTimeMillis: Long = 0L,
+    fullScreenIntentEnabled: Boolean = true
   ): Notification {
     ensureChannels(context)
 
@@ -143,7 +146,7 @@ object CallNotificationHelper {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
       val style = NotificationCompat.CallStyle.forIncomingCall(person, declineIntent, answerIntent)
-      return NotificationCompat.Builder(context, CHANNEL_INCOMING)
+      val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
         .setSmallIcon(R.drawable.ic_call_handset)
         .setContentTitle(displayTitle)
         .setContentText(subText ?: phoneNumber)
@@ -151,10 +154,13 @@ object CallNotificationHelper {
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setOngoing(true)
-        .setFullScreenIntent(callPendingIntent, true)
+        .setAutoCancel(false)
         .setContentIntent(callPendingIntent)
         .setStyle(style)
-        .build()
+      if (fullScreenIntentEnabled) {
+        builder.setFullScreenIntent(callPendingIntent, true)
+      }
+      return builder.build()
     } else {
       val endIntent = PendingIntent.getBroadcast(
         context, 13,
@@ -176,13 +182,16 @@ object CallNotificationHelper {
         .setSmallIcon(R.drawable.ic_call_handset)
         .setContentTitle(displayTitle)
         .setContentText(subText ?: stateLabel)
-        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setOngoing(true)
+        .setAutoCancel(false)
+        .setOnlyAlertOnce(true)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setContentIntent(callPendingIntent)
         .addAction(0, if (isMuted) "Unmute" else "Mute", muteIntent)
-        .addAction(0, "Speaker", speakerIntent)
+        .addAction(0, if (isSpeakerOn) "Speaker Off" else "Speaker", speakerIntent)
         .setStyle(style)
 
       if (callState == Call.STATE_ACTIVE && connectTimeMillis > 0L) {

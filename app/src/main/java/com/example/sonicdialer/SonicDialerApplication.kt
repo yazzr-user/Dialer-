@@ -24,10 +24,8 @@ class SonicDialerApplication : Application(), ImageLoaderFactory {
     super.onCreate()
     container = AppContainer(this)
     CallNotificationHelper.ensureChannels(this)
-    if (!container.callManager.sessionState.value.hasCalls) {
-      CallNotificationHelper.cancelCallNotification(this)
-      CallNotificationHelper.cancelRecordingNotification(this)
-    }
+    // Pre-initialize callManager so DataStore settings & contact preferences are cached synchronously
+    container.callManager
   }
 
   // Low-RAM optimized Coil ImageLoader: caps memory cache to 10% of heap for 4 GB devices

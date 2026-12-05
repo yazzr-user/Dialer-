@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -51,8 +52,8 @@ import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 
 /**
- * Dynamic Island-style Super AMOLED active call pill.
- * Shows caller name, green call status dot, phone icon, live call timer,
+ * Dynamic Island-style Super AMOLED call pill.
+ * Shows caller name, status dot, phone icon, live call timer, incoming Answer/Decline,
  * and expandable quick controls (Mute, Speaker, Open Call Screen, End Call).
  */
 @Composable
@@ -62,15 +63,18 @@ fun DynamicCallPill(
   onToggleMute: () -> Unit,
   onToggleSpeaker: () -> Unit,
   onEndCall: () -> Unit,
+  onAnswer: () -> Unit = {},
+  onDecline: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val primary = session.primaryCall ?: return
   val sonic = LocalSonicColors.current
+  val isRinging = primary.state == Call.STATE_RINGING
   var expanded by remember(primary.callId) { mutableStateOf(false) }
 
   val callerLabel = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number
   val statusLabel = when (primary.state) {
-    Call.STATE_RINGING -> "Incoming"
+    Call.STATE_RINGING -> "Incoming call"
     Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_NEW -> "Calling..."
     Call.STATE_SELECT_PHONE_ACCOUNT -> "Select SIM"
     Call.STATE_HOLDING -> "On hold"
@@ -105,7 +109,7 @@ fun DynamicCallPill(
         ) {
           Icon(
             imageVector = Icons.Default.PhoneInTalk,
-            contentDescription = "Ongoing call",
+            contentDescription = "Call indicator",
             tint = sonic.callGreen,
             modifier = Modifier.size(18.dp)
           )
@@ -119,7 +123,7 @@ fun DynamicCallPill(
               modifier = Modifier
                 .size(7.dp)
                 .clip(CircleShape)
-                .background(sonic.callGreen)
+                .background(if (isRinging) Color(0xFFFFB300) else sonic.callGreen)
             )
             Text(
               text = callerLabel,
@@ -134,7 +138,7 @@ fun DynamicCallPill(
             text = buildString {
               append(statusLabel)
               primary.simLabel?.let { append(" • $it") }
-              if (session.audioState.isMuted) append(" • Muted")
+              if (!isRinging && session.audioState.isMuted) append(" • Muted")
             },
             style = MaterialTheme.typography.labelSmall,
             color = sonic.callGreen,
@@ -143,38 +147,74 @@ fun DynamicCallPill(
           )
         }
 
-        IconButton(
-          onClick = { expanded = !expanded },
-          modifier = Modifier
-            .size(48.dp)
-            .testTag("dynamic_pill_expand_btn")
-        ) {
-          Icon(
-            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-            contentDescription = if (expanded) "Collapse call pill" else "Expand call pill",
-            tint = Color(0xFFB0B6BE)
-          )
-        }
+        if (isRinging) {
+          Box(
+            modifier = Modifier
+              .size(40.dp)
+              .clip(CircleShape)
+              .background(sonic.declineRed)
+              .clickable(onClick = onDecline)
+              .testTag("dynamic_pill_decline_btn"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.CallEnd,
+              contentDescription = "Decline Call",
+              tint = Color.White,
+              modifier = Modifier.size(18.dp)
+            )
+          }
+          Spacer(Modifier.width(8.dp))
+          Box(
+            modifier = Modifier
+              .size(40.dp)
+              .clip(CircleShape)
+              .background(sonic.callGreen)
+              .clickable(onClick = onAnswer)
+              .testTag("dynamic_pill_answer_btn"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.Call,
+              contentDescription = "Answer Call",
+              tint = Color.Black,
+              modifier = Modifier.size(18.dp)
+            )
+          }
+        } else {
+          IconButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("dynamic_pill_expand_btn")
+          ) {
+            Icon(
+              imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+              contentDescription = if (expanded) "Collapse call pill" else "Expand call pill",
+              tint = Color(0xFFB0B6BE)
+            )
+          }
 
-        Box(
-          modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(sonic.declineRed)
-            .clickable(onClick = onEndCall)
-            .testTag("dynamic_pill_end_btn"),
-          contentAlignment = Alignment.Center
-        ) {
-          Icon(
-            imageVector = Icons.Default.CallEnd,
-            contentDescription = "End Call",
-            tint = Color.White,
-            modifier = Modifier.size(18.dp)
-          )
+          Box(
+            modifier = Modifier
+              .size(40.dp)
+              .clip(CircleShape)
+              .background(sonic.declineRed)
+              .clickable(onClick = onEndCall)
+              .testTag("dynamic_pill_end_btn"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.CallEnd,
+              contentDescription = "End Call",
+              tint = Color.White,
+              modifier = Modifier.size(18.dp)
+            )
+          }
         }
       }
 
-      AnimatedVisibility(visible = expanded) {
+      AnimatedVisibility(visible = expanded && !isRinging) {
         Row(
           modifier = Modifier
             .fillMaxWidth()

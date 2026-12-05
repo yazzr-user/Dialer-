@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.sonicdialer.data.model.AnimationSpeedOption
 import com.example.sonicdialer.data.model.AnswerGestureMode
 import com.example.sonicdialer.data.model.AvatarShapeOption
+import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.CallWallpaperOption
 import com.example.sonicdialer.data.model.DeclineGestureMode
 import com.example.sonicdialer.data.model.DualSimMode
@@ -204,10 +205,94 @@ fun SettingsScreen(
             }
           }
           Text(
-            "Layout: ${settings.incomingCallLayout.label} • Answer: ${settings.answerGestureMode.label}",
+            "Display: ${settings.callDisplayMode.label} • Answer: ${settings.answerGestureMode.label}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
+        }
+      }
+    }
+
+    // Call Display Mode (Full-Screen vs Dynamic Island)
+    item {
+      val hasOverlayPerm = remember(resumeTick) { Settings.canDrawOverlays(context) }
+      SettingsCard(title = "Call Display Mode (Incoming & Ongoing)") {
+        Text(
+          "Applies immediately to both incoming and active calls without interrupting live calls.",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          CallDisplayMode.entries.forEach { mode ->
+            val selected = settings.callDisplayMode == mode
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = if (selected) sonic.callGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+              modifier = Modifier
+                .weight(1f)
+                .border(
+                  width = if (selected) 1.5.dp else 1.dp,
+                  color = if (selected) sonic.callGreen else sonic.dividerSubtle,
+                  shape = RoundedCornerShape(14.dp)
+                )
+                .clickable {
+                  onUpdateSettings { current ->
+                    if (mode == CallDisplayMode.FULL_SCREEN) {
+                      current.copy(
+                        callDisplayMode = CallDisplayMode.FULL_SCREEN,
+                        incomingCallLayout = IncomingCallLayout.FULL_SCREEN,
+                        ongoingCallLayout = OngoingCallLayout.EXPANDED_CARD
+                      )
+                    } else {
+                      current.copy(
+                        callDisplayMode = CallDisplayMode.DYNAMIC_ISLAND,
+                        incomingCallLayout = IncomingCallLayout.COMPACT_FLOATING,
+                        ongoingCallLayout = OngoingCallLayout.MINIMAL_PILL,
+                        floatingCallPillEnabled = true
+                      )
+                    }
+                  }
+                }
+                .testTag("call_display_mode_${mode.name.lowercase()}")
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Text(
+                  text = mode.label,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = if (selected) sonic.callGreen else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                  text = mode.description,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
+          }
+        }
+        if (settings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND && !hasOverlayPerm) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Text(
+              "Grant optional 'Display over apps' for Dynamic Island over games.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { SystemTelephonyHelper.openOverlayPermissionSettings(context) }) {
+              Text("Allow", color = sonic.callGreen)
+            }
+          }
         }
       }
     }
@@ -258,7 +343,18 @@ fun SettingsScreen(
           IncomingCallLayout.entries.forEach { layout ->
             FilterChip(
               selected = settings.incomingCallLayout == layout,
-              onClick = { onUpdateSettings { it.copy(incomingCallLayout = layout) } },
+              onClick = {
+                onUpdateSettings {
+                  it.copy(
+                    incomingCallLayout = layout,
+                    callDisplayMode = if (layout == IncomingCallLayout.FULL_SCREEN) {
+                      CallDisplayMode.FULL_SCREEN
+                    } else {
+                      CallDisplayMode.DYNAMIC_ISLAND
+                    }
+                  )
+                }
+              },
               label = { Text(layout.label) }
             )
           }
@@ -268,7 +364,18 @@ fun SettingsScreen(
           OngoingCallLayout.entries.forEach { layout ->
             FilterChip(
               selected = settings.ongoingCallLayout == layout,
-              onClick = { onUpdateSettings { it.copy(ongoingCallLayout = layout) } },
+              onClick = {
+                onUpdateSettings {
+                  it.copy(
+                    ongoingCallLayout = layout,
+                    callDisplayMode = if (layout == OngoingCallLayout.MINIMAL_PILL) {
+                      CallDisplayMode.DYNAMIC_ISLAND
+                    } else {
+                      CallDisplayMode.FULL_SCREEN
+                    }
+                  )
+                }
+              },
               label = { Text(layout.label) }
             )
           }

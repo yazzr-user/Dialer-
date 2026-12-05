@@ -233,6 +233,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     _pendingDetailNumber.value = null
   }
 
+  fun answerIncomingCall() = container.callManager.answerActiveRinging()
+
+  fun declineIncomingCall() = container.callManager.rejectActiveRinging()
+
   fun toggleCallMute() = container.callManager.toggleMute()
 
   fun toggleCallSpeaker() = container.callManager.toggleSpeaker()

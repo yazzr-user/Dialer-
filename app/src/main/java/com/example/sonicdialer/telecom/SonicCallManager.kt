@@ -1,11 +1,14 @@
 package com.example.sonicdialer.telecom
 
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.DisconnectCause
@@ -13,9 +16,11 @@ import android.telecom.InCallService
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
+import androidx.core.app.ServiceCompat
 import com.example.sonicdialer.data.local.ContactPreferenceDao
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
 import com.example.sonicdialer.data.local.SonicPreferencesRepository
+import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.CallerIdSource
 import com.example.sonicdialer.data.model.CallerIdentity
 import com.example.sonicdialer.data.model.SonicSettings
@@ -88,6 +93,7 @@ class SonicCallManager(
 
   private var durationTickerJob: Job? = null
   private var flipDetector: FlipToSilenceDetector? = null
+  private val ringtonePlayer = CallRingtonePlayer(context)
   private var isInCallActivityForeground: Boolean = false
   private var floatingOverlay: FloatingCallPillOverlay? = null
 
@@ -117,7 +123,10 @@ class SonicCallManager(
     scope.launch {
       preferencesRepository.settingsFlow.collect { latest ->
         currentSettings = latest
-        syncFloatingOverlay()
+        if (activeCalls.isNotEmpty()) {
+          updateServiceNotification()
+          syncFloatingOverlay()
+        }
       }
     }
     scope.launch {
@@ -139,13 +148,17 @@ class SonicCallManager(
   }
 
   fun getPreferredSimSlotSync(number: String): Int? {
+    val direct = findContactPrefSync(number)
+    return direct?.preferredSimSlot?.takeIf { it >= 0 }
+  }
+
+  private fun findContactPrefSync(number: String): ContactPreferenceEntity? {
     val norm = PhoneNumberUtils.normalize(number)
     val direct = contactPrefCache[norm] ?: contactPrefCache[number.trim()]
-    if (direct != null) return direct.preferredSimSlot?.takeIf { it >= 0 }
-    val match = contactPrefCache.values.firstOrNull {
+    if (direct != null) return direct
+    return contactPrefCache.values.firstOrNull {
       PhoneNumberUtils.numbersMatch(it.phoneNumber, number)
     }
-    return match?.preferredSimSlot?.takeIf { it >= 0 }
   }
 
   fun setInCallActivityForeground(foreground: Boolean) {
@@ -156,17 +169,79 @@ class SonicCallManager(
   fun attachService(service: InCallService) {
     inCallService = service
     if (floatingOverlay == null) {
-      floatingOverlay = FloatingCallPillOverlay(context) {
-        disconnectPrimary()
+      floatingOverlay = FloatingCallPillOverlay(
+        context = context,
+        onAnswer = { answerActiveRinging() },
+        onDecline = { rejectActiveRinging() },
+        onToggleMute = { toggleMute() },
+        onToggleSpeaker = { toggleSpeaker() },
+        onEndCall = { disconnectPrimary() }
+      )
+    }
+    reconcileActiveCalls()
+  }
+
+  /**
+   * Reconciles activeCalls and notification with the authoritative InCallService.calls list.
+   * Called when service attaches, app/Activity resumes, or task is swiped from Recents.
+   */
+  fun reconcileActiveCalls() {
+    val service = inCallService ?: return
+    val serviceCalls = service.calls
+    val liveIds = serviceCalls.map { callKey(it) }.toSet()
+
+    // Add any Telecom calls not yet tracked
+    serviceCalls.forEach { call ->
+      val key = callKey(call)
+      if (!activeCalls.containsKey(key)) {
+        onCallAdded(call)
       }
     }
-    service.calls.forEach { onCallAdded(it) }
-    if (service.calls.isEmpty()) {
+
+    // Remove stale entries no longer present in InCallService.calls
+    val stale = activeCalls.keys.filter { !liveIds.contains(it) }
+    stale.forEach { id ->
+      activeCalls.remove(id)?.let { runCatching { it.unregisterCallback(callCallback) } }
+      resolvedIdentities.remove(id)
+      optimisticStates.remove(id)
+      optimisticConnectTimes.remove(id)
+      disconnectingCallIds.remove(id)
+      ringingCallIds.remove(id)
+      userHandledCallIds.remove(id)
+    }
+
+    if (activeCalls.isEmpty()) {
+      ringtonePlayer.stop()
+      stopFlipDetector()
+      stopVibrator()
+      stopDurationTicker()
+      floatingOverlay?.dismiss()
+      _sessionState.value = CallSessionState()
       CallNotificationHelper.cancelCallNotification(context)
+    } else {
+      @Suppress("DEPRECATION")
+      service.callAudioState?.let { audio ->
+        _sessionState.value = _sessionState.value.copy(
+          audioState = CallAudioUiState(
+            isMuted = audio.isMuted,
+            route = audio.route,
+            supportedRoutes = audio.supportedRouteMask
+          )
+        )
+      }
+      refreshCallSession()
+      ensureDurationTicker()
+    }
+  }
+
+  fun refreshActiveNotification() {
+    if (inCallService != null && activeCalls.isNotEmpty()) {
+      updateServiceNotification()
     }
   }
 
   fun detachService() {
+    ringtonePlayer.stop()
     stopFlipDetector()
     stopVibrator()
     stopDurationTicker()
@@ -206,14 +281,17 @@ class SonicCallManager(
       spamStatus = SpamStatus.UNKNOWN
     )
 
+    if (_sessionState.value.isRingerSilenced && state == Call.STATE_RINGING) {
+      _sessionState.value = _sessionState.value.copy(isRingerSilenced = false)
+    }
+
     // Synchronous immediate UI + CallStyle foreground notification update (zero DB/DataStore blocking)
     refreshCallSession()
     ensureDurationTicker()
 
     val cached = currentSettings
     if (state == Call.STATE_RINGING) {
-      if (cached.flipToSilence) startFlipDetector()
-      triggerCustomVibrationIfNeeded(cached)
+      startIncomingAlerts(id, number, cached)
     }
 
     // Asynchronous Caller ID enrichment & auto-record check never blocks ringing or answering
@@ -223,7 +301,18 @@ class SonicCallManager(
       resolvedIdentities[id] = identity
       refreshCallSession()
 
-      if (getEffectiveCallState(call, id) == Call.STATE_ACTIVE) {
+      val effective = getEffectiveCallState(call, id)
+      if (effective == Call.STATE_RINGING &&
+        currentSettings.smartCallScreening &&
+        identity.source != CallerIdSource.CONTACTS
+      ) {
+        val pref = findContactPrefSync(number)
+        if (pref?.vipBypassProtection != true) {
+          silenceRinger()
+        }
+      }
+
+      if (effective == Call.STATE_ACTIVE) {
         maybeAutoRecord(id, number, identity.displayName, currentSettings)
       }
     }
@@ -252,6 +341,7 @@ class SonicCallManager(
     notifiedMissedIds.remove(id)
 
     if (activeCalls.isEmpty()) {
+      ringtonePlayer.stop()
       stopFlipDetector()
       stopVibrator()
       stopDurationTicker()
@@ -260,9 +350,13 @@ class SonicCallManager(
         recordingManager.stopRecording()
       }
       _sessionState.value = CallSessionState()
+      inCallService?.let {
+        ServiceCompat.stopForeground(it, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      }
       CallNotificationHelper.cancelCallNotification(context)
     } else {
       if (activeCalls.entries.none { (key, c) -> getEffectiveCallState(c, key) == Call.STATE_RINGING }) {
+        ringtonePlayer.stop()
         stopFlipDetector()
         stopVibrator()
       }
@@ -289,6 +383,9 @@ class SonicCallManager(
 
     if (state == Call.STATE_RINGING) {
       ringingCallIds.add(id)
+      if (!_sessionState.value.isRingerSilenced) {
+        startIncomingAlerts(id, extractNumber(call), currentSettings)
+      }
     } else if (state == Call.STATE_ACTIVE) {
       userHandledCallIds.add(id)
       optimisticConnectTimes.remove(id)
@@ -297,6 +394,7 @@ class SonicCallManager(
     if (state != Call.STATE_RINGING &&
       activeCalls.entries.none { (key, c) -> getEffectiveCallState(c, key) == Call.STATE_RINGING }
     ) {
+      ringtonePlayer.stop()
       stopFlipDetector()
       stopVibrator()
     }
@@ -316,10 +414,10 @@ class SonicCallManager(
       if (shouldNotifyMissed(id, state, cause)) {
         notifyMissedOnce(id, number, identity?.displayName, call)
       } else if (!ringingCallIds.contains(id) && !userHandledCallIds.contains(id)) {
-        // Outgoing or failed call feedback when carrier rejects / fails
         val failureMsg = when (cause?.code) {
           DisconnectCause.BUSY -> "Recipient line is busy"
-          DisconnectCause.ERROR -> cause.reason?.toString()?.takeIf { it.isNotBlank() } ?: "Call failed (network/carrier error)"
+          DisconnectCause.ERROR -> cause.reason?.toString()?.takeIf { it.isNotBlank() }
+            ?: "Call failed (network/carrier error)"
           DisconnectCause.RESTRICTED -> "Calling is restricted by carrier or settings"
           else -> null
         }
@@ -369,9 +467,7 @@ class SonicCallManager(
     settings: SonicSettings
   ) {
     if (autoRecordTriggeredForCallIds.contains(callId)) return
-    val norm = PhoneNumberUtils.normalize(number)
-    val cachedPref = contactPrefCache[norm] ?: contactPrefCache[number]
-    val pref = cachedPref ?: contactPreferenceDao.findByNumber(number)
+    val pref = findContactPrefSync(number) ?: contactPreferenceDao.findByNumber(number)
     if (pref?.autoRecordAllowed == true && recordingManager.hasRecordPermission()) {
       autoRecordTriggeredForCallIds.add(callId)
       recordingManager.startRecording(number, name, settings.recordingQuality)
@@ -379,7 +475,7 @@ class SonicCallManager(
   }
 
   /**
-   * Synchronous zero-latency call answering: immediately transitions audio/timer/UI state and invokes Telecom.
+   * Synchronous zero-latency call answering: stops ringtone/vibration immediately, transitions UI, and answers Telecom Call.
    */
   fun answerActiveRinging(videoState: Int = VideoProfile.STATE_AUDIO_ONLY) {
     val entry = activeCalls.entries.firstOrNull { (id, call) ->
@@ -389,6 +485,7 @@ class SonicCallManager(
     if (disconnectingCallIds.contains(id)) return
 
     userHandledCallIds.add(id)
+    ringtonePlayer.stop()
     stopFlipDetector()
     stopVibrator()
     optimisticStates[id] = Call.STATE_ACTIVE
@@ -405,6 +502,7 @@ class SonicCallManager(
     if (!disconnectingCallIds.add(id)) return
 
     userHandledCallIds.add(id)
+    ringtonePlayer.stop()
     stopFlipDetector()
     stopVibrator()
     optimisticStates[id] = Call.STATE_DISCONNECTING
@@ -418,7 +516,7 @@ class SonicCallManager(
   }
 
   /**
-   * Immediate duplicate-safe call termination. Stops timers, vibration, and recording immediately.
+   * Immediate duplicate-safe call termination. Stops ringtone, timers, vibration, and recording immediately.
    */
   fun disconnectPrimary() {
     val target = findPrimaryCall() ?: activeCalls.values.firstOrNull() ?: return
@@ -427,6 +525,7 @@ class SonicCallManager(
 
     val currentState = getEffectiveCallState(target, id)
     userHandledCallIds.add(id)
+    ringtonePlayer.stop()
     stopFlipDetector()
     stopVibrator()
     if (activeCalls.size <= 1 && recordingManager.state.value.isRecording) {
@@ -510,6 +609,7 @@ class SonicCallManager(
   }
 
   fun silenceRinger() {
+    ringtonePlayer.stop()
     stopFlipDetector()
     stopVibrator()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -530,6 +630,24 @@ class SonicCallManager(
       val primary = _sessionState.value.primaryCall ?: return
       recordingManager.startRecording(primary.number, primary.identity.displayName, quality)
     }
+  }
+
+  private fun startIncomingAlerts(callId: String, number: String, settings: SonicSettings) {
+    if (settings.flipToSilence) startFlipDetector()
+    triggerCustomVibrationIfNeeded(settings)
+    val pref = findContactPrefSync(number)
+    val isVip = pref?.vipBypassProtection == true
+    val ringtoneUri = CallRingtonePlayer.selectCustomRingtoneCandidate(
+      contactUri = pref?.customRingtoneUri,
+      vipGroupUri = settings.groupRingtoneUri,
+      defaultAppUri = settings.customRingtoneUri,
+      isVip = isVip
+    )
+    ringtonePlayer.startIfAllowed(
+      callId = callId,
+      customUriString = ringtoneUri,
+      isVipBypassDnd = isVip
+    )
   }
 
   private fun startFlipDetector() {
@@ -607,8 +725,10 @@ class SonicCallManager(
       val handleId = details?.accountHandle?.id
       val simLabel = when {
         handleId == null -> null
-        handleId.endsWith("0") || handleId.contains("sim1", ignoreCase = true) -> currentSettings.sim1Label.ifBlank { "SIM 1" }
-        handleId.endsWith("1") || handleId.contains("sim2", ignoreCase = true) -> currentSettings.sim2Label.ifBlank { "SIM 2" }
+        handleId.endsWith("0") || handleId.contains("sim1", ignoreCase = true) ->
+          currentSettings.sim1Label.ifBlank { "SIM 1" }
+        handleId.endsWith("1") || handleId.contains("sim2", ignoreCase = true) ->
+          currentSettings.sim2Label.ifBlank { "SIM 2" }
         else -> null
       }
       val number = extractNumber(call)
@@ -656,23 +776,40 @@ class SonicCallManager(
 
   private fun updateServiceNotification() {
     val service = inCallService ?: return
-    val primary = _sessionState.value.primaryCall ?: return
-    if (primary.state == Call.STATE_DISCONNECTED) {
+    val primary = _sessionState.value.primaryCall
+    if (primary == null || (activeCalls.size <= 1 && primary.state == Call.STATE_DISCONNECTED)) {
+      ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
       CallNotificationHelper.cancelCallNotification(context)
       return
     }
+    val audio = _sessionState.value.audioState
+    val fullScreenIntentEnabled =
+      currentSettings.callDisplayMode == CallDisplayMode.FULL_SCREEN || isKeyguardLocked()
+
     val notification = CallNotificationHelper.buildCallNotification(
       context = context,
       callerName = primary.identity.displayName ?: primary.number,
       phoneNumber = primary.number,
       callState = primary.state,
-      isMuted = _sessionState.value.audioState.isMuted,
+      isMuted = audio.isMuted,
+      isSpeakerOn = audio.route == CallAudioState.ROUTE_SPEAKER,
       simLabel = primary.simLabel,
       callerIdSubtitle = primary.identity.source.label.takeIf { it != CallerIdSource.UNKNOWN.label },
-      connectTimeMillis = primary.connectTimeMillis
+      connectTimeMillis = primary.connectTimeMillis,
+      fullScreenIntentEnabled = fullScreenIntentEnabled
     )
     runCatching {
-      service.startForeground(CallNotificationHelper.NOTIF_ID_CALL, notification)
+      val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+      } else {
+        0
+      }
+      ServiceCompat.startForeground(
+        service,
+        CallNotificationHelper.NOTIF_ID_CALL,
+        notification,
+        fgsType
+      )
     }
   }
 
@@ -680,27 +817,40 @@ class SonicCallManager(
     val overlay = floatingOverlay ?: return
     val s = _sessionState.value
     val primary = s.primaryCall
-    val shouldShow = currentSettings.floatingCallPillEnabled &&
-      s.hasCalls &&
-      primary != null &&
-      primary.state != Call.STATE_RINGING &&
+    val isDynamicIslandMode = currentSettings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND
+    val hasOverlayPerm = Settings.canDrawOverlays(context)
+    val validState = primary != null &&
       primary.state != Call.STATE_DISCONNECTED &&
       primary.state != Call.STATE_DISCONNECTING &&
-      !isInCallActivityForeground
+      primary.state != Call.STATE_SELECT_PHONE_ACCOUNT
+
+    val shouldShow = validState &&
+      hasOverlayPerm &&
+      !isInCallActivityForeground &&
+      !isKeyguardLocked() &&
+      (isDynamicIslandMode || (currentSettings.floatingCallPillEnabled && primary?.state != Call.STATE_RINGING))
 
     if (!shouldShow || primary == null) {
       overlay.dismiss()
       return
     }
 
+    val isRinging = primary.state == Call.STATE_RINGING
     val label = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number
     val statusText = FloatingCallPillOverlay.formatStatusText(primary.state, s.activeDurationSeconds)
     overlay.update(
       shouldShow = true,
+      isRinging = isRinging,
       callerLabel = label,
       statusOrDuration = statusText,
-      isMuted = s.audioState.isMuted
+      isMuted = s.audioState.isMuted,
+      isSpeakerOn = s.audioState.route == CallAudioState.ROUTE_SPEAKER
     )
+  }
+
+  private fun isKeyguardLocked(): Boolean {
+    val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    return keyguard?.isKeyguardLocked == true
   }
 
   private fun findPrimaryCall(): Call? {

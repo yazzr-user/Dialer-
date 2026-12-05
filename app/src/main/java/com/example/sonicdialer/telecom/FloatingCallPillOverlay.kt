@@ -23,25 +23,40 @@ import com.example.sonicdialer.util.PhoneNumberUtils
 import kotlin.math.abs
 
 /**
- * Ultra-lightweight native WindowManager floating Dynamic Island-style call pill (<1 MB RAM).
- * Strictly optional and active only when Settings.canDrawOverlays(context) is true, the user has
- * enabled Floating Call Pill, a call is active/outgoing/holding, and InCallActivity is backgrounded.
+ * Lightweight native WindowManager Dynamic Island-style call pill (<1 MB RAM).
+ * Supports both Incoming (Answer / Decline) and Ongoing/Outgoing (Mute, Speaker, Full Screen, End Call)
+ * when Settings.canDrawOverlays(context) is true and InCallActivity is not foregrounded.
  */
 class FloatingCallPillOverlay(
   private val context: Context,
+  private val onAnswer: () -> Unit,
+  private val onDecline: () -> Unit,
+  private val onToggleMute: () -> Unit,
+  private val onToggleSpeaker: () -> Unit,
   private val onEndCall: () -> Unit
 ) {
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
   private var containerView: LinearLayout? = null
   private var titleView: TextView? = null
   private var timerView: TextView? = null
+  private var statusDot: View? = null
+  private var incomingActionsRow: LinearLayout? = null
+  private var endBtn: TextView? = null
+  private var expandedActionsRow: LinearLayout? = null
+  private var muteActionBtn: TextView? = null
+  private var speakerActionBtn: TextView? = null
   private var layoutParams: WindowManager.LayoutParams? = null
+
+  private var isExpanded: Boolean = false
+  private var currentIsRinging: Boolean = false
 
   fun update(
     shouldShow: Boolean,
+    isRinging: Boolean,
     callerLabel: String,
     statusOrDuration: String,
-    isMuted: Boolean
+    isMuted: Boolean,
+    isSpeakerOn: Boolean
   ) {
     if (!shouldShow || !Settings.canDrawOverlays(context) || windowManager == null) {
       dismiss()
@@ -52,17 +67,72 @@ class FloatingCallPillOverlay(
       attachOverlay()
     }
 
-    titleView?.text = if (isMuted) "$callerLabel • Muted" else callerLabel
+    if (currentIsRinging != isRinging) {
+      currentIsRinging = isRinging
+      if (isRinging) {
+        isExpanded = false
+      }
+      updateWidthForMode(isRinging)
+    }
+
+    titleView?.text = if (!isRinging && isMuted) "$callerLabel • Muted" else callerLabel
     timerView?.text = statusOrDuration
+    timerView?.setTextColor(
+      if (isRinging) Color.parseColor("#B0BEC5") else Color.parseColor("#00E676")
+    )
+
+    (statusDot?.background as? GradientDrawable)?.setColor(
+      if (isRinging) Color.parseColor("#FFB300") else Color.parseColor("#00E676")
+    )
+
+    incomingActionsRow?.visibility = if (isRinging) View.VISIBLE else View.GONE
+    endBtn?.visibility = if (isRinging) View.GONE else View.VISIBLE
+    expandedActionsRow?.visibility = if (!isRinging && isExpanded) View.VISIBLE else View.GONE
+
+    muteActionBtn?.apply {
+      text = if (isMuted) "Unmute" else "Mute"
+      (background as? GradientDrawable)?.setColor(
+        if (isMuted) Color.WHITE else Color.parseColor("#1D2025")
+      )
+      setTextColor(if (isMuted) Color.BLACK else Color.WHITE)
+    }
+
+    speakerActionBtn?.apply {
+      text = if (isSpeakerOn) "Speaker On" else "Speaker"
+      (background as? GradientDrawable)?.setColor(
+        if (isSpeakerOn) Color.WHITE else Color.parseColor("#1D2025")
+      )
+      setTextColor(if (isSpeakerOn) Color.BLACK else Color.WHITE)
+    }
   }
 
   fun dismiss() {
+    isExpanded = false
+    currentIsRinging = false
     val view = containerView ?: return
     containerView = null
     titleView = null
     timerView = null
+    statusDot = null
+    incomingActionsRow = null
+    endBtn = null
+    expandedActionsRow = null
+    muteActionBtn = null
+    speakerActionBtn = null
     layoutParams = null
     runCatching { windowManager?.removeViewImmediate(view) }
+  }
+
+  private fun updateWidthForMode(isRinging: Boolean) {
+    val wm = windowManager ?: return
+    val view = containerView ?: return
+    val params = layoutParams ?: return
+    val density = context.resources.displayMetrics.density
+    val targetWidth = ((if (isRinging || isExpanded) 326 else 284) * density).toInt()
+    if (params.width != targetWidth) {
+      params.width = targetWidth
+      runCatching { wm.updateViewLayout(view, params) }
+    }
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -72,19 +142,26 @@ class FloatingCallPillOverlay(
     fun dp(v: Int): Int = (v * density).toInt()
 
     val root = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(12), dp(8), dp(8), dp(8))
-      elevation = dp(10).toFloat()
+      orientation = LinearLayout.VERTICAL
+      setPadding(dp(12), dp(8), dp(10), dp(8))
+      elevation = dp(12).toFloat()
       background = GradientDrawable().apply {
-        setColor(Color.parseColor("#F2090B0D"))
-        cornerRadius = dp(28).toFloat()
-        setStroke(dp(1), Color.parseColor("#3800C853"))
+        setColor(Color.parseColor("#F507090B"))
+        cornerRadius = dp(26).toFloat()
+        setStroke(dp(1), Color.parseColor("#4400C853"))
       }
     }
 
-    // Green active dot indicator
-    val greenDot = View(context).apply {
+    val headerRow = LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      )
+    }
+
+    val dot = View(context).apply {
       layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply {
         marginEnd = dp(8)
       }
@@ -93,27 +170,26 @@ class FloatingCallPillOverlay(
         setColor(Color.parseColor("#00E676"))
       }
     }
-    root.addView(greenDot)
+    statusDot = dot
+    headerRow.addView(dot)
 
-    // Phone icon
     val phoneIcon = ImageView(context).apply {
       layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
         marginEnd = dp(8)
       }
       setImageResource(R.drawable.ic_call_handset)
       setColorFilter(Color.parseColor("#00E676"))
-      contentDescription = "Active call"
+      contentDescription = "Call indicator"
     }
-    root.addView(phoneIcon)
+    headerRow.addView(phoneIcon)
 
-    // Caller Name + Live Duration
     val textCol = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
       layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     }
     val nameTv = TextView(context).apply {
       setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
       typeface = Typeface.DEFAULT_BOLD
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
@@ -126,22 +202,67 @@ class FloatingCallPillOverlay(
     }
     textCol.addView(nameTv)
     textCol.addView(timeTv)
-    root.addView(textCol)
+    headerRow.addView(textCol)
 
-    // Quick End Call button
-    val endBtn = TextView(context).apply {
+    // Incoming quick action buttons (Decline + Answer)
+    val incomingRow = LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      visibility = View.GONE
+    }
+    val declinePill = TextView(context).apply {
+      text = "Decline"
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+      typeface = Typeface.DEFAULT_BOLD
+      gravity = Gravity.CENTER
+      setPadding(dp(11), dp(8), dp(11), dp(8))
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply { marginStart = dp(8) }
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#D32F2F"))
+        cornerRadius = dp(18).toFloat()
+      }
+      contentDescription = "Decline Call"
+      setOnClickListener { onDecline() }
+    }
+    val answerPill = TextView(context).apply {
+      text = "Answer"
+      setTextColor(Color.BLACK)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+      typeface = Typeface.DEFAULT_BOLD
+      gravity = Gravity.CENTER
+      setPadding(dp(11), dp(8), dp(11), dp(8))
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply { marginStart = dp(6) }
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor("#00C853"))
+        cornerRadius = dp(18).toFloat()
+      }
+      contentDescription = "Answer Call"
+      setOnClickListener { onAnswer() }
+    }
+    incomingRow.addView(declinePill)
+    incomingRow.addView(answerPill)
+    incomingActionsRow = incomingRow
+    headerRow.addView(incomingRow)
+
+    // Ongoing quick End Call button
+    val quickEndBtn = TextView(context).apply {
       text = "End"
       setTextColor(Color.WHITE)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
       typeface = Typeface.DEFAULT_BOLD
       gravity = Gravity.CENTER
-      setPadding(dp(12), dp(7), dp(12), dp(7))
+      setPadding(dp(12), dp(8), dp(12), dp(8))
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
-      ).apply {
-        marginStart = dp(10)
-      }
+      ).apply { marginStart = dp(8) }
       background = GradientDrawable().apply {
         setColor(Color.parseColor("#D32F2F"))
         cornerRadius = dp(18).toFloat()
@@ -149,17 +270,63 @@ class FloatingCallPillOverlay(
       contentDescription = "End Call"
       setOnClickListener { onEndCall() }
     }
-    root.addView(endBtn)
+    endBtn = quickEndBtn
+    headerRow.addView(quickEndBtn)
+    root.addView(headerRow)
+
+    // Expandable inline controls for ongoing Dynamic Island pill
+    val expandedRow = LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER
+      visibility = View.GONE
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+      ).apply { topMargin = dp(10) }
+    }
+
+    fun makeActionChip(label: String, bgHex: String, textColor: Int, onClick: () -> Unit): TextView {
+      return TextView(context).apply {
+        text = label
+        setTextColor(textColor)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+          marginStart = dp(3)
+          marginEnd = dp(3)
+        }
+        background = GradientDrawable().apply {
+          setColor(Color.parseColor(bgHex))
+          cornerRadius = dp(16).toFloat()
+        }
+        setOnClickListener { onClick() }
+      }
+    }
+
+    val muteBtn = makeActionChip("Mute", "#1D2025", Color.WHITE) { onToggleMute() }
+    val speakerBtn = makeActionChip("Speaker", "#1D2025", Color.WHITE) { onToggleSpeaker() }
+    val fullScreenBtn = makeActionChip("Full Screen", "#1D2025", Color.parseColor("#00E676")) {
+      openInCallActivity()
+    }
+    expandedRow.addView(muteBtn)
+    expandedRow.addView(speakerBtn)
+    expandedRow.addView(fullScreenBtn)
+    muteActionBtn = muteBtn
+    speakerActionBtn = speakerBtn
+    expandedActionsRow = expandedRow
+    root.addView(expandedRow)
 
     val params = WindowManager.LayoutParams(
-      dp(276),
+      dp(284),
       WindowManager.LayoutParams.WRAP_CONTENT,
       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
       PixelFormat.TRANSLUCENT
     ).apply {
       gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-      y = dp(42)
+      y = dp(40)
     }
 
     var startX = 0
@@ -191,7 +358,13 @@ class FloatingCallPillOverlay(
         }
         MotionEvent.ACTION_UP -> {
           if (!dragged) {
-            openInCallActivity()
+            if (currentIsRinging) {
+              openInCallActivity()
+            } else {
+              isExpanded = !isExpanded
+              expandedActionsRow?.visibility = if (isExpanded) View.VISIBLE else View.GONE
+              updateWidthForMode(currentIsRinging)
+            }
           }
           true
         }
@@ -222,6 +395,7 @@ class FloatingCallPillOverlay(
   companion object {
     fun formatStatusText(state: Int, durationSeconds: Long): String {
       return when (state) {
+        android.telecom.Call.STATE_RINGING -> "Incoming call"
         android.telecom.Call.STATE_DIALING,
         android.telecom.Call.STATE_CONNECTING,
         android.telecom.Call.STATE_NEW -> "Calling..."

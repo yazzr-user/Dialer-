@@ -3,6 +3,7 @@ package com.example.sonicdialer.sonicdialer.ui.call
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.PhoneAccountHandle
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.CallWallpaperOption
 import com.example.sonicdialer.data.model.IncomingCallLayout
 import com.example.sonicdialer.data.model.OngoingCallLayout
@@ -109,16 +111,28 @@ fun InCallScreen(
   val sonic = LocalSonicColors.current
   val isRinging = primary.state == Call.STATE_RINGING
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
-  var isExpanded by remember(isRinging, forceFullScreen, isSelectAccount, settings.incomingCallLayout, settings.ongoingCallLayout) {
+  var isExpanded by remember(
+    isRinging,
+    forceFullScreen,
+    isSelectAccount,
+    settings.callDisplayMode,
+    settings.incomingCallLayout,
+    settings.ongoingCallLayout
+  ) {
     mutableStateOf(
       when {
         forceFullScreen || isSelectAccount -> true
+        settings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND -> false
         isRinging -> settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN
         primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING -> true
         else -> settings.ongoingCallLayout == OngoingCallLayout.EXPANDED_CARD ||
           settings.ongoingCallLayout == OngoingCallLayout.CLASSIC_GRID
       }
     )
+  }
+
+  BackHandler(enabled = !forceFullScreen && !isRinging && !isSelectAccount) {
+    onReturnToGame()
   }
 
   LaunchedEffect(isExpanded) {
@@ -386,7 +400,7 @@ private fun CompactGameCallCard(
           onClick = onReturnToGame,
           modifier = Modifier.align(Alignment.CenterHorizontally)
         ) {
-          Text("Back to App / Game (Keep Call Active)", color = sonic.callGreen)
+          Text("Minimize to Island (Keep Call Active)", color = sonic.callGreen)
         }
       }
     }
