@@ -1,0 +1,95 @@
+package com.example
+
+import com.example.sonicdialer.data.local.BlockedRuleEntity
+import com.example.sonicdialer.data.model.BlockRuleType
+import com.example.sonicdialer.data.model.ContactItem
+import com.example.sonicdialer.data.model.ContactPhoneEntry
+import com.example.sonicdialer.data.model.IncomingCallLayout
+import com.example.sonicdialer.data.model.SonicSettings
+import com.example.sonicdialer.data.model.SonicThemeMode
+import com.example.sonicdialer.sonicdialer.ui.call.AccidentalTouchMath
+import com.example.sonicdialer.util.PhoneNumberUtils
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SonicDialerUnitTest {
+
+  @Test
+  fun t9Search_matchesByNameDigitsAndPhoneNumber() {
+    val contacts = listOf(
+      ContactItem(
+        id = 1L,
+        lookupKey = "k1",
+        displayName = "Alex Mercer",
+        photoUri = null,
+        isStarred = true,
+        phoneNumbers = listOf(ContactPhoneEntry("+919876543210", "+919876543210", "Mobile"))
+      ),
+      ContactItem(
+        id = 2L,
+        lookupKey = "k2",
+        displayName = "David Chen",
+        photoUri = null,
+        isStarred = false,
+        phoneNumbers = listOf(ContactPhoneEntry("+15550109988", "+15550109988", "Work"))
+      )
+    )
+
+    val nameResults = PhoneNumberUtils.searchContactsT9("2539", contacts)
+    assertEquals(1, nameResults.size)
+    assertEquals("Alex Mercer", nameResults.first().contact.displayName)
+
+    val numberResults = PhoneNumberUtils.searchContactsT9("555010", contacts)
+    assertEquals(1, numberResults.size)
+    assertEquals("David Chen", numberResults.first().contact.displayName)
+  }
+
+  @Test
+  fun blockRules_matchExactSeriesContainsCountryAndName() {
+    val exactRule = BlockedRuleEntity(ruleType = BlockRuleType.EXACT_NUMBER, pattern = "+91 98765-43210")
+    assertTrue(PhoneNumberUtils.matchesBlockRule("9876543210", null, exactRule))
+    assertFalse(PhoneNumberUtils.matchesBlockRule("9876500000", null, exactRule))
+
+    val seriesRule = BlockedRuleEntity(ruleType = BlockRuleType.SERIES_PREFIX, pattern = "140")
+    assertTrue(PhoneNumberUtils.matchesBlockRule("140982112", null, seriesRule))
+    assertFalse(PhoneNumberUtils.matchesBlockRule("981402112", null, seriesRule))
+
+    val containsRule = BlockedRuleEntity(ruleType = BlockRuleType.CONTAINS, pattern = "9999")
+    assertTrue(PhoneNumberUtils.matchesBlockRule("+1555999911", null, containsRule))
+    assertFalse(PhoneNumberUtils.matchesBlockRule("+1555123411", null, containsRule))
+
+    val countryRule = BlockedRuleEntity(ruleType = BlockRuleType.COUNTRY_CODE, pattern = "+44")
+    assertTrue(PhoneNumberUtils.matchesBlockRule("+447700900123", null, countryRule))
+    assertFalse(PhoneNumberUtils.matchesBlockRule("+919876543210", null, countryRule))
+
+    val nameRule = BlockedRuleEntity(ruleType = BlockRuleType.NAME_MATCH, pattern = "Loan")
+    assertTrue(PhoneNumberUtils.matchesBlockRule("1234567", "Quick Loan Desk", nameRule))
+    assertFalse(PhoneNumberUtils.matchesBlockRule("1234567", "Mom", nameRule))
+  }
+
+  @Test
+  fun accidentalTouchMath_rejectsShortAccidentalSwipes() {
+    assertFalse(AccidentalTouchMath.isSwipeThresholdMet(dragDistancePx = 80f, availableTravelPx = 300f, sensitivity = 0.72f))
+    assertTrue(AccidentalTouchMath.isSwipeThresholdMet(dragDistancePx = 230f, availableTravelPx = 300f, sensitivity = 0.72f))
+    assertTrue(AccidentalTouchMath.holdRequiredMillis(0.8f) >= 700L)
+  }
+
+  @Test
+  fun normalizationAndDurationFormatting_workCorrectly() {
+    assertEquals("+919876543210", PhoneNumberUtils.normalize("+91 (987) 654-3210"))
+    assertEquals("1:05", PhoneNumberUtils.formatDuration(65))
+    assertEquals("45s", PhoneNumberUtils.formatDuration(45))
+    assertEquals("1:01:05", PhoneNumberUtils.formatDuration(3665))
+  }
+
+  @Test
+  fun defaultSettings_useSuperAmoledAndCompactGameCallLayout() {
+    val defaults = SonicSettings()
+    assertEquals(SonicThemeMode.SUPER_AMOLED, defaults.themeMode)
+    assertEquals(IncomingCallLayout.COMPACT_FLOATING, defaults.incomingCallLayout)
+    assertTrue(defaults.preventBackgroundDismiss)
+    assertTrue(defaults.lockControlsInGame)
+  }
+}

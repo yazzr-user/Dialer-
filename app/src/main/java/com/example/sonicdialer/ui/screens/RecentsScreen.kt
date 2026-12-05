@@ -1,0 +1,415 @@
+package com.example.sonicdialer.ui.screens
+
+import android.provider.CallLog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.sonicdialer.data.model.BlockRuleType
+import com.example.sonicdialer.data.model.CallLogFilter
+import com.example.sonicdialer.data.model.CallLogItem
+import com.example.sonicdialer.data.model.SimAccountInfo
+import com.example.sonicdialer.data.model.SonicSettings
+import com.example.sonicdialer.data.model.SpamStatus
+import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.ui.components.AddEditContactDialog
+import com.example.sonicdialer.ui.components.CallerIdBadge
+import com.example.sonicdialer.ui.components.ContactAvatar
+import com.example.sonicdialer.ui.components.ScheduleReminderDialog
+import com.example.sonicdialer.ui.components.SimSelectionDialog
+import com.example.sonicdialer.util.PhoneNumberUtils
+import com.example.ui.theme.LocalSonicColors
+import com.example.ui.theme.toFontFamily
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun RecentsScreen(
+  callLogs: List<CallLogItem>,
+  selectedFilter: CallLogFilter,
+  searchQuery: String,
+  hasCallLogPermission: Boolean,
+  sims: List<SimAccountInfo>,
+  settings: SonicSettings,
+  onSelectFilter: (CallLogFilter) -> Unit,
+  onSearchChange: (String) -> Unit,
+  onRequestPermission: () -> Unit,
+  onPlaceCall: (String, Int?, Boolean, (List<SimAccountInfo>) -> Unit) -> Unit,
+  onDeleteEntry: (Long) -> Unit,
+  onClearAll: () -> Unit,
+  onBlockNumber: (BlockRuleType, String, String) -> Unit,
+  onReportSpam: (String) -> Unit,
+  onScheduleReminder: (String, String?, String, Int) -> Unit,
+  onSaveContact: (String, List<String>) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val context = LocalContext.current
+  val sonic = LocalSonicColors.current
+  var expandedId by remember { mutableStateOf<Long?>(null) }
+  var showClearConfirm by remember { mutableStateOf(false) }
+  var reminderTarget by remember { mutableStateOf<CallLogItem?>(null) }
+  var addContactTarget by remember { mutableStateOf<CallLogItem?>(null) }
+  var simChooserNumber by remember { mutableStateOf<String?>(null) }
+
+  Column(
+    modifier = modifier
+      .fillMaxSize()
+      .padding(horizontal = 16.dp)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 8.dp, bottom = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Text("Recents", style = MaterialTheme.typography.headlineMedium)
+      if (callLogs.isNotEmpty()) {
+        IconButton(
+          onClick = { showClearConfirm = true },
+          modifier = Modifier.testTag("clear_call_log_button")
+        ) {
+          Icon(Icons.Default.DeleteSweep, contentDescription = "Clear call history")
+        }
+      }
+    }
+
+    OutlinedTextField(
+      value = searchQuery,
+      onValueChange = onSearchChange,
+      placeholder = { Text("Search call history") },
+      leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+      trailingIcon = {
+        if (searchQuery.isNotEmpty()) {
+          IconButton(onClick = { onSearchChange("") }) {
+            Icon(Icons.Default.Close, contentDescription = "Clear search")
+          }
+        }
+      },
+      singleLine = true,
+      shape = RoundedCornerShape(16.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("recents_search_input")
+    )
+
+    LazyRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      contentPadding = PaddingValues(vertical = 10.dp)
+    ) {
+      items(CallLogFilter.entries) { filter ->
+        FilterChip(
+          selected = selectedFilter == filter,
+          onClick = { onSelectFilter(filter) },
+          label = { Text(filter.label) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+            selectedLabelColor = MaterialTheme.colorScheme.primary
+          )
+        )
+      }
+    }
+
+    if (!hasCallLogPermission) {
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+          .fillMaxWidth()
+          .border(1.dp, sonic.dividerSubtle, RoundedCornerShape(18.dp))
+      ) {
+        Column(
+          modifier = Modifier.padding(20.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+          Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+          Text("Call Log Permission Needed", style = MaterialTheme.typography.titleMedium)
+          Text(
+            "Grant Call Log access to view incoming, outgoing, missed, rejected, and blocked calls.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Button(
+            onClick = onRequestPermission,
+            colors = ButtonDefaults.buttonColors(containerColor = sonic.callGreen)
+          ) {
+            Text("Grant Access", color = Color.Black)
+          }
+        }
+      }
+    } else if (callLogs.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
+          Text("No calls in ${selectedFilter.label}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+    } else {
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 16.dp)
+      ) {
+        items(callLogs, key = { it.id }) { item ->
+          val isExpanded = expandedId == item.id
+          CallLogRowCard(
+            item = item,
+            isExpanded = isExpanded,
+            settings = settings,
+            onToggleExpand = { expandedId = if (isExpanded) null else item.id },
+            onCall = {
+              onPlaceCall(item.number, null, false) {
+                simChooserNumber = item.number
+              }
+            },
+            onMessage = { SystemTelephonyHelper.openSmsApp(context, item.number) },
+            onAddContact = { addContactTarget = item },
+            onRemind = { reminderTarget = item },
+            onBlock = {
+              onBlockNumber(BlockRuleType.EXACT_NUMBER, item.number, item.cachedName ?: "Blocked from Recents")
+            },
+            onReportSpam = { onReportSpam(item.number) },
+            onDelete = { onDeleteEntry(item.id) }
+          )
+        }
+      }
+    }
+  }
+
+  if (showClearConfirm) {
+    AlertDialog(
+      onDismissRequest = { showClearConfirm = false },
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text("Clear Call History?") },
+      text = { Text("This permanently deletes all call log entries from this device.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            onClearAll()
+            showClearConfirm = false
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = sonic.declineRed)
+        ) {
+          Text("Clear All", color = Color.White)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
+      }
+    )
+  }
+
+  reminderTarget?.let { item ->
+    ScheduleReminderDialog(
+      number = item.number,
+      name = item.cachedName,
+      onSchedule = { note, mins ->
+        onScheduleReminder(item.number, item.cachedName, note, mins)
+        reminderTarget = null
+      },
+      onDismiss = { reminderTarget = null }
+    )
+  }
+
+  addContactTarget?.let { item ->
+    AddEditContactDialog(
+      initialName = item.cachedName.orEmpty(),
+      initialNumbers = listOf(item.number),
+      title = "Save Contact",
+      onSave = { name, nums ->
+        onSaveContact(name, nums)
+        addContactTarget = null
+      },
+      onDismiss = { addContactTarget = null }
+    )
+  }
+
+  simChooserNumber?.let { number ->
+    SimSelectionDialog(
+      number = number,
+      sims = sims,
+      onSelectSim = { slot ->
+        simChooserNumber = null
+        onPlaceCall(number, slot, false) {}
+      },
+      onDismiss = { simChooserNumber = null }
+    )
+  }
+}
+
+@Composable
+private fun CallLogRowCard(
+  item: CallLogItem,
+  isExpanded: Boolean,
+  settings: SonicSettings,
+  onToggleExpand: () -> Unit,
+  onCall: () -> Unit,
+  onMessage: () -> Unit,
+  onAddContact: () -> Unit,
+  onRemind: () -> Unit,
+  onBlock: () -> Unit,
+  onReportSpam: () -> Unit,
+  onDelete: () -> Unit
+) {
+  val sonic = LocalSonicColors.current
+  val formattedDate = remember(item.dateMillis) {
+    SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(item.dateMillis))
+  }
+  val (dirIcon, dirTint) = when (item.callType) {
+    CallLog.Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Filled.CallMade to sonic.callGreen
+    CallLog.Calls.MISSED_TYPE -> Icons.AutoMirrored.Filled.CallMissed to sonic.declineRed
+    CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> Icons.Default.Block to sonic.declineRed
+    else -> Icons.AutoMirrored.Filled.CallReceived to MaterialTheme.colorScheme.onSurfaceVariant
+  }
+
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surface,
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.dp, sonic.dividerSubtle.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+      .clickable(onClick = onToggleExpand)
+  ) {
+    Column(modifier = Modifier.padding(12.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        ContactAvatar(
+          name = item.cachedName ?: item.number,
+          photoUri = item.photoUri,
+          size = 44.dp
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = item.cachedName?.takeIf { it.isNotBlank() } ?: item.number,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
+            fontFamily = if (item.cachedName.isNullOrBlank()) settings.numberFont.toFontFamily() else settings.contactFont.toFontFamily(),
+            color = if (item.callType == CallLog.Calls.MISSED_TYPE) sonic.declineRed else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          if (!item.cachedName.isNullOrBlank()) {
+            Text(
+              text = item.number,
+              style = MaterialTheme.typography.bodyMedium,
+              fontFamily = settings.numberFont.toFontFamily(),
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Icon(dirIcon, contentDescription = null, tint = dirTint, modifier = Modifier.size(14.dp))
+            Text(
+              text = "$formattedDate • ${PhoneNumberUtils.formatDuration(item.durationSeconds)}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            item.simDisplayLabel?.let { sim ->
+              Text(
+                text = sim,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+              )
+            }
+          }
+          if (item.spamStatus != SpamStatus.CLEAN && item.spamStatus != SpamStatus.UNKNOWN) {
+            Spacer(Modifier.height(2.dp))
+            CallerIdBadge(source = item.callerIdSource, spamStatus = item.spamStatus)
+          }
+        }
+        IconButton(onClick = onCall) {
+          Icon(Icons.Default.Call, contentDescription = "Call back", tint = sonic.callGreen)
+        }
+      }
+
+      AnimatedVisibility(visible = isExpanded && !settings.lowRamMode || isExpanded && settings.lowRamMode) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+          horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+          IconButton(onClick = onMessage) {
+            Icon(Icons.AutoMirrored.Filled.Message, contentDescription = "Message")
+          }
+          if (item.cachedName.isNullOrBlank()) {
+            IconButton(onClick = onAddContact) {
+              Icon(Icons.Default.PersonAdd, contentDescription = "Add Contact")
+            }
+          }
+          IconButton(onClick = onRemind) {
+            Icon(Icons.Default.Alarm, contentDescription = "Call Reminder")
+          }
+          IconButton(onClick = onReportSpam) {
+            Icon(Icons.Default.Report, contentDescription = "Report Spam", tint = sonic.warningAmber)
+          }
+          IconButton(onClick = onBlock) {
+            Icon(Icons.Default.Block, contentDescription = "Block Number", tint = sonic.declineRed)
+          }
+          IconButton(onClick = onDelete) {
+            Icon(Icons.Default.Delete, contentDescription = "Delete record")
+          }
+        }
+      }
+    }
+  }
+}

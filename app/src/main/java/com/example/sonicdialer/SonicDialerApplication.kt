@@ -1,0 +1,77 @@
+package com.example.sonicdialer
+
+import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import com.example.sonicdialer.data.local.SonicDatabase
+import com.example.sonicdialer.data.local.SonicPreferencesRepository
+import com.example.sonicdialer.data.repository.CallLogRepository
+import com.example.sonicdialer.data.repository.CallRecordingRepository
+import com.example.sonicdialer.data.repository.CallerIdRepository
+import com.example.sonicdialer.data.repository.ContactsRepository
+import com.example.sonicdialer.data.repository.SimRepository
+import com.example.sonicdialer.data.repository.SpamBlockRepository
+import com.example.sonicdialer.telecom.CallNotificationHelper
+import com.example.sonicdialer.telecom.CallRecordingManager
+import com.example.sonicdialer.telecom.SonicCallManager
+
+class SonicDialerApplication : Application(), ImageLoaderFactory {
+
+  lateinit var container: AppContainer
+    private set
+
+  override fun onCreate() {
+    super.onCreate()
+    container = AppContainer(this)
+    CallNotificationHelper.ensureChannels(this)
+  }
+
+  // Low-RAM optimized Coil ImageLoader: caps memory cache to 10% of heap for 4 GB devices
+  override fun newImageLoader(): ImageLoader {
+    return ImageLoader.Builder(this)
+      .memoryCache {
+        coil.memory.MemoryCache.Builder(this)
+          .maxSizePercent(0.10)
+          .build()
+      }
+      .crossfade(false)
+      .build()
+  }
+}
+
+class AppContainer(val application: Application) {
+  val database: SonicDatabase by lazy { SonicDatabase.getInstance(application) }
+  val preferencesRepository: SonicPreferencesRepository by lazy { SonicPreferencesRepository(application) }
+  val contactsRepository: ContactsRepository by lazy { ContactsRepository(application) }
+  val spamBlockRepository: SpamBlockRepository by lazy {
+    SpamBlockRepository(application, database.blockedRuleDao(), database.spamReportDao())
+  }
+  val callLogRepository: CallLogRepository by lazy {
+    CallLogRepository(application, database.spamReportDao(), database.blockedRuleDao())
+  }
+  val callerIdRepository: CallerIdRepository by lazy {
+    CallerIdRepository(
+      application,
+      contactsRepository,
+      database.spamReportDao(),
+      database.callerIdCacheDao(),
+      spamBlockRepository
+    )
+  }
+  val simRepository: SimRepository by lazy { SimRepository(application) }
+  val recordingRepository: CallRecordingRepository by lazy {
+    CallRecordingRepository(application, database.callRecordingDao())
+  }
+  val callRecordingManager: CallRecordingManager by lazy {
+    CallRecordingManager(application, recordingRepository)
+  }
+  val callManager: SonicCallManager by lazy {
+    SonicCallManager(
+      application,
+      callerIdRepository,
+      preferencesRepository,
+      database.contactPreferenceDao(),
+      callRecordingManager
+    )
+  }
+}

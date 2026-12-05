@@ -1,0 +1,457 @@
+package com.example.sonicdialer.ui.viewmodel
+
+import android.app.Application
+import android.media.MediaPlayer
+import android.provider.ContactsContract
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.sonicdialer.SonicDialerApplication
+import com.example.sonicdialer.data.local.BlockedRuleEntity
+import com.example.sonicdialer.data.local.CallRecordingEntity
+import com.example.sonicdialer.data.local.CallReminderEntity
+import com.example.sonicdialer.data.local.ContactPreferenceEntity
+import com.example.sonicdialer.data.local.SpamReportEntity
+import com.example.sonicdialer.data.model.BlockRuleType
+import com.example.sonicdialer.data.model.CallLogFilter
+import com.example.sonicdialer.data.model.CallLogItem
+import com.example.sonicdialer.data.model.CallerIdentity
+import com.example.sonicdialer.data.model.ContactItem
+import com.example.sonicdialer.data.model.DualSimMode
+import com.example.sonicdialer.data.model.SimAccountInfo
+import com.example.sonicdialer.data.model.SonicSettings
+import com.example.sonicdialer.data.model.SpamStatus
+import com.example.sonicdialer.data.model.T9MatchResult
+import com.example.sonicdialer.telecom.CallReminderReceiver
+import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.util.PhoneNumberUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class PlaybackState(
+  val playingId: Long? = null,
+  val isPlaying: Boolean = false,
+  val positionMs: Int = 0,
+  val durationMs: Int = 0
+)
+
+class DialerViewModel(application: Application) : AndroidViewModel(application) {
+  private val app = application as SonicDialerApplication
+  private val container = app.container
+
+  val settings: StateFlow<SonicSettings> = container.preferencesRepository.settingsFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SonicSettings())
+
+  val callSession = container.callManager.sessionState
+  val recordingState = container.callRecordingManager.state
+
+  private val _dialedDigits = MutableStateFlow("")
+  val dialedDigits: StateFlow<String> = _dialedDigits.asStateFlow()
+
+  private val _contacts = MutableStateFlow<List<ContactItem>>(emptyList())
+  val contacts: StateFlow<List<ContactItem>> = _contacts.asStateFlow()
+
+  private val _contactsSearch = MutableStateFlow("")
+  val contactsSearch: StateFlow<String> = _contactsSearch.asStateFlow()
+
+  private val _callLog = MutableStateFlow<List<CallLogItem>>(emptyList())
+  val callLog: StateFlow<List<CallLogItem>> = _callLog.asStateFlow()
+
+  private val _callLogFilter = MutableStateFlow(CallLogFilter.ALL)
+  val callLogFilter: StateFlow<CallLogFilter> = _callLogFilter.asStateFlow()
+
+  private val _callLogSearch = MutableStateFlow("")
+  val callLogSearch: StateFlow<String> = _callLogSearch.asStateFlow()
+
+  private val _sims = MutableStateFlow<List<SimAccountInfo>>(emptyList())
+  val sims: StateFlow<List<SimAccountInfo>> = _sims.asStateFlow()
+
+  private val _selectedSimSlot = MutableStateFlow<Int?>(null)
+  val selectedSimSlot: StateFlow<Int?> = _selectedSimSlot.asStateFlow()
+
+  private val _isDefaultDialer = MutableStateFlow(SystemTelephonyHelper.isDefaultDialer(app))
+  val isDefaultDialer: StateFlow<Boolean> = _isDefaultDialer.asStateFlow()
+
+  private val _isCallScreeningHeld = MutableStateFlow(SystemTelephonyHelper.isCallScreeningHeld(app))
+  val isCallScreeningHeld: StateFlow<Boolean> = _isCallScreeningHeld.asStateFlow()
+
+  private val _lookupResult = MutableStateFlow<CallerIdentity?>(null)
+  val lookupResult: StateFlow<CallerIdentity?> = _lookupResult.asStateFlow()
+
+  private val _isLookingUp = MutableStateFlow(false)
+  val isLookingUp: StateFlow<Boolean> = _isLookingUp.asStateFlow()
+
+  private val _playbackState = MutableStateFlow(PlaybackState())
+  val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+
+  private var mediaPlayer: MediaPlayer? = null
+  private var playbackJob: Job? = null
+
+  val blockRules: StateFlow<List<BlockedRuleEntity>> = container.spamBlockRepository.rulesFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val spamReports: StateFlow<List<SpamReportEntity>> = container.spamBlockRepository.spamReportsFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val recordings: StateFlow<List<CallRecordingEntity>> = container.recordingRepository.recordingsFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val contactPreferences: StateFlow<List<ContactPreferenceEntity>> =
+    container.database.contactPreferenceDao().observeAll()
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val reminders: StateFlow<List<CallReminderEntity>> =
+    container.database.callReminderDao().observeAll()
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val t9Matches: StateFlow<List<T9MatchResult>> = combine(_dialedDigits, _contacts) { query, all ->
+    PhoneNumberUtils.searchContactsT9(query, all)
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val filteredCallLog: StateFlow<List<CallLogItem>> = combine(
+    _callLog, _callLogFilter, _callLogSearch
+  ) { items, filter, query ->
+    items.filter { item ->
+      val matchesFilter = when (filter) {
+        CallLogFilter.ALL -> true
+        CallLogFilter.INCOMING -> item.callType == android.provider.CallLog.Calls.INCOMING_TYPE
+        CallLogFilter.OUTGOING -> item.callType == android.provider.CallLog.Calls.OUTGOING_TYPE
+        CallLogFilter.MISSED -> item.callType == android.provider.CallLog.Calls.MISSED_TYPE
+        CallLogFilter.REJECTED -> item.callType == android.provider.CallLog.Calls.REJECTED_TYPE
+        CallLogFilter.BLOCKED -> item.callType == android.provider.CallLog.Calls.BLOCKED_TYPE ||
+          item.spamStatus == SpamStatus.BLOCKED
+      }
+      val q = query.trim().lowercase()
+      val matchesSearch = q.isEmpty() ||
+        item.number.lowercase().contains(q) ||
+        (item.cachedName?.lowercase()?.contains(q) == true)
+      matchesFilter && matchesSearch
+    }
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val filteredContacts: StateFlow<List<ContactItem>> = combine(_contacts, _contactsSearch) { list, q ->
+    val clean = q.trim().lowercase()
+    if (clean.isEmpty()) list
+    else list.filter { c ->
+      c.displayName.lowercase().contains(clean) ||
+        c.phoneNumbers.any { it.number.contains(clean) || it.normalizedNumber.contains(clean) }
+    }
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  init {
+    refreshSystemData()
+  }
+
+  fun refreshSystemData() {
+    _isDefaultDialer.value = SystemTelephonyHelper.isDefaultDialer(app)
+    _isCallScreeningHeld.value = SystemTelephonyHelper.isCallScreeningHeld(app)
+    viewModelScope.launch {
+      val currentSettings = settings.value
+      _sims.value = container.simRepository.getActiveSims(currentSettings)
+      val loadedContacts = container.contactsRepository.loadAllContacts()
+      _contacts.value = loadedContacts
+      _callLog.value = container.callLogRepository.loadCallLog()
+    }
+  }
+
+  fun setDialedNumber(number: String) {
+    _dialedDigits.value = number
+  }
+
+  fun appendDigit(digit: String) {
+    _dialedDigits.value = _dialedDigits.value + digit
+  }
+
+  fun deleteLastDigit() {
+    val cur = _dialedDigits.value
+    if (cur.isNotEmpty()) _dialedDigits.value = cur.dropLast(1)
+  }
+
+  fun clearDigits() {
+    _dialedDigits.value = ""
+  }
+
+  fun selectSimSlot(slot: Int?) {
+    _selectedSimSlot.value = slot
+  }
+
+  fun setCallLogFilter(filter: CallLogFilter) {
+    _callLogFilter.value = filter
+  }
+
+  fun setCallLogSearch(query: String) {
+    _callLogSearch.value = query
+  }
+
+  fun setContactsSearch(query: String) {
+    _contactsSearch.value = query
+  }
+
+  fun placeCall(
+    rawNumber: String,
+    explicitSimSlot: Int? = null,
+    isVideo: Boolean = false,
+    onAskSimRequired: ((List<SimAccountInfo>) -> Unit)? = null
+  ) {
+    val number = rawNumber.trim()
+    if (number.isEmpty()) return
+    val currentSettings = settings.value
+    val availableSims = _sims.value
+
+    viewModelScope.launch {
+      val pref = container.database.contactPreferenceDao().findByNumber(number)
+      val chosenSlot = explicitSimSlot
+        ?: _selectedSimSlot.value
+        ?: pref?.preferredSimSlot?.takeIf { it >= 0 }
+        ?: when (currentSettings.dualSimMode) {
+          DualSimMode.SIM_1 -> 0
+          DualSimMode.SIM_2 -> 1
+          DualSimMode.LAST_USED -> currentSettings.lastUsedSimSlot
+          DualSimMode.ASK_EVERY_TIME -> null
+        }
+
+      if (chosenSlot == null && availableSims.size > 1 && onAskSimRequired != null &&
+        !SystemTelephonyHelper.isEmergencyNumber(app, number)
+      ) {
+        onAskSimRequired(availableSims)
+        return@launch
+      }
+
+      val handle = chosenSlot?.let { slot ->
+        availableSims.firstOrNull { it.slotIndex == slot }?.phoneAccountHandle
+      } ?: availableSims.firstOrNull()?.phoneAccountHandle
+
+      if (chosenSlot != null) {
+        updateSettings { it.copy(lastUsedSimSlot = chosenSlot) }
+      }
+      SystemTelephonyHelper.placeCall(app, number, handle, isVideo)
+    }
+  }
+
+  fun dialSpeedDial(digit: Int): Boolean {
+    val pref = contactPreferences.value.firstOrNull { it.speedDialDigit == digit } ?: return false
+    placeCall(pref.phoneNumber)
+    return true
+  }
+
+  fun toggleFavorite(contact: ContactItem) {
+    viewModelScope.launch {
+      container.contactsRepository.toggleStarred(contact.id, !contact.isStarred)
+      _contacts.value = container.contactsRepository.loadAllContacts()
+    }
+  }
+
+  fun saveNewContact(name: String, numbers: List<String>) {
+    viewModelScope.launch {
+      val pairs = numbers.filter { it.isNotBlank() }
+        .map { it to ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE }
+      if (container.contactsRepository.insertContact(name, pairs)) {
+        _contacts.value = container.contactsRepository.loadAllContacts()
+      }
+    }
+  }
+
+  fun updateExistingContact(contactId: Long, name: String, numbers: List<String>) {
+    viewModelScope.launch {
+      val pairs = numbers.filter { it.isNotBlank() }
+        .map { it to ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE }
+      if (container.contactsRepository.updateContact(contactId, name, pairs)) {
+        _contacts.value = container.contactsRepository.loadAllContacts()
+      }
+    }
+  }
+
+  fun deleteContact(contactId: Long) {
+    viewModelScope.launch {
+      if (container.contactsRepository.deleteContact(contactId)) {
+        _contacts.value = container.contactsRepository.loadAllContacts()
+      }
+    }
+  }
+
+  fun saveContactPreferences(pref: ContactPreferenceEntity) {
+    viewModelScope.launch {
+      if (pref.speedDialDigit != null) {
+        container.database.contactPreferenceDao().clearSpeedDialSlot(pref.speedDialDigit)
+      }
+      container.database.contactPreferenceDao().upsert(pref)
+    }
+  }
+
+  fun deleteCallLogEntry(id: Long) {
+    viewModelScope.launch {
+      if (container.callLogRepository.deleteCallLogEntry(id)) {
+        _callLog.value = container.callLogRepository.loadCallLog()
+      }
+    }
+  }
+
+  fun clearAllCallLog() {
+    viewModelScope.launch {
+      if (container.callLogRepository.clearAllCallLog()) {
+        _callLog.value = emptyList()
+      }
+    }
+  }
+
+  fun addBlockRule(type: BlockRuleType, pattern: String, label: String) {
+    viewModelScope.launch {
+      container.spamBlockRepository.addRule(type, pattern, label)
+      _callLog.value = container.callLogRepository.loadCallLog()
+    }
+  }
+
+  fun toggleBlockRule(id: Long, enabled: Boolean) {
+    viewModelScope.launch {
+      container.spamBlockRepository.toggleRule(id, enabled)
+    }
+  }
+
+  fun deleteBlockRule(rule: BlockedRuleEntity) {
+    viewModelScope.launch {
+      container.spamBlockRepository.deleteRule(rule)
+      _callLog.value = container.callLogRepository.loadCallLog()
+    }
+  }
+
+  fun reportSpam(number: String, category: String = "SPAM", notes: String = "", fraudEvidence: Boolean = false) {
+    viewModelScope.launch {
+      container.spamBlockRepository.reportSpam(number, category, notes, fraudEvidence)
+      _callLog.value = container.callLogRepository.loadCallLog()
+    }
+  }
+
+  fun clearSpamReport(number: String) {
+    viewModelScope.launch {
+      container.spamBlockRepository.clearSpamReport(number)
+      _callLog.value = container.callLogRepository.loadCallLog()
+    }
+  }
+
+  fun lookupCallerNumber(number: String) {
+    viewModelScope.launch {
+      _isLookingUp.value = true
+      _lookupResult.value = container.callerIdRepository.resolveCaller(number, null, settings.value)
+      _isLookingUp.value = false
+    }
+  }
+
+  fun scheduleReminder(number: String, name: String?, note: String, delayMinutes: Int) {
+    viewModelScope.launch {
+      val triggerAt = System.currentTimeMillis() + delayMinutes * 60_000L
+      val id = container.database.callReminderDao().insert(
+        CallReminderEntity(
+          phoneNumber = number,
+          contactName = name,
+          note = note,
+          triggerAtMillis = triggerAt
+        )
+      )
+      CallReminderReceiver.schedule(app, id, number, name, note, triggerAt)
+    }
+  }
+
+  fun completeReminder(id: Long) {
+    viewModelScope.launch { container.database.callReminderDao().setCompleted(id, true) }
+  }
+
+  fun deleteReminder(id: Long) {
+    viewModelScope.launch { container.database.callReminderDao().deleteById(id) }
+  }
+
+  fun togglePlayRecording(recording: CallRecordingEntity) {
+    val current = _playbackState.value
+    if (current.playingId == recording.id && current.isPlaying) {
+      runCatching { mediaPlayer?.pause() }
+      _playbackState.value = current.copy(isPlaying = false)
+      return
+    }
+    if (current.playingId == recording.id && !current.isPlaying && mediaPlayer != null) {
+      runCatching { mediaPlayer?.start() }
+      _playbackState.value = current.copy(isPlaying = true)
+      return
+    }
+    stopPlayback()
+    val player = MediaPlayer()
+    val ok = runCatching {
+      player.setDataSource(recording.filePath)
+      player.prepare()
+      player.start()
+      true
+    }.getOrDefault(false)
+    if (!ok) {
+      runCatching { player.release() }
+      return
+    }
+    mediaPlayer = player
+    player.setOnCompletionListener {
+      stopPlayback()
+    }
+    _playbackState.value = PlaybackState(
+      playingId = recording.id,
+      isPlaying = true,
+      positionMs = 0,
+      durationMs = player.duration.coerceAtLeast(0)
+    )
+    playbackJob = viewModelScope.launch {
+      while (mediaPlayer != null) {
+        val pos = runCatching { mediaPlayer?.currentPosition ?: 0 }.getOrDefault(0)
+        _playbackState.value = _playbackState.value.copy(positionMs = pos)
+        delay(250L)
+      }
+    }
+  }
+
+  fun stopPlayback() {
+    playbackJob?.cancel()
+    playbackJob = null
+    runCatching {
+      mediaPlayer?.stop()
+      mediaPlayer?.release()
+    }
+    mediaPlayer = null
+    _playbackState.value = PlaybackState()
+  }
+
+  fun renameRecording(recording: CallRecordingEntity, newName: String) {
+    viewModelScope.launch {
+      container.recordingRepository.renameRecording(recording, newName)
+    }
+  }
+
+  fun deleteRecording(recording: CallRecordingEntity) {
+    if (_playbackState.value.playingId == recording.id) stopPlayback()
+    viewModelScope.launch {
+      container.recordingRepository.deleteRecording(recording)
+    }
+  }
+
+  fun updateSettings(transform: (SonicSettings) -> SonicSettings) {
+    viewModelScope.launch {
+      container.preferencesRepository.update(transform)
+      val next = settings.value
+      withContext(Dispatchers.Main) {
+        _sims.value = container.simRepository.getActiveSims(next)
+      }
+    }
+  }
+
+  fun resetAllSettings() {
+    viewModelScope.launch {
+      container.preferencesRepository.resetAll()
+    }
+  }
+
+  override fun onCleared() {
+    stopPlayback()
+    super.onCleared()
+  }
+}

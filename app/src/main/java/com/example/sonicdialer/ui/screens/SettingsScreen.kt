@@ -1,0 +1,720 @@
+package com.example.sonicdialer.ui.screens
+
+import android.app.Activity
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SettingsPhone
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.sonicdialer.data.model.AnimationSpeedOption
+import com.example.sonicdialer.data.model.AnswerGestureMode
+import com.example.sonicdialer.data.model.AvatarShapeOption
+import com.example.sonicdialer.data.model.CallWallpaperOption
+import com.example.sonicdialer.data.model.DeclineGestureMode
+import com.example.sonicdialer.data.model.DualSimMode
+import com.example.sonicdialer.data.model.FontChoice
+import com.example.sonicdialer.data.model.IconStyleOption
+import com.example.sonicdialer.data.model.IncomingCallLayout
+import com.example.sonicdialer.data.model.KeypadButtonSize
+import com.example.sonicdialer.data.model.KeypadSpacing
+import com.example.sonicdialer.data.model.NavLayoutOption
+import com.example.sonicdialer.data.model.OngoingCallLayout
+import com.example.sonicdialer.data.model.SonicSettings
+import com.example.sonicdialer.data.model.SonicThemeMode
+import com.example.sonicdialer.data.model.VibrationPatternOption
+import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.ui.components.ContactAvatar
+import com.example.ui.theme.LocalSonicColors
+import com.example.ui.theme.toFontFamily
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+  settings: SonicSettings,
+  isDefaultDialer: Boolean,
+  isCallScreeningHeld: Boolean,
+  onRequestDefaultDialer: () -> Unit,
+  onRequestCallScreening: () -> Unit,
+  onUpdateSettings: ((SonicSettings) -> SonicSettings) -> Unit,
+  onResetAll: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val context = LocalContext.current
+  val sonic = LocalSonicColors.current
+  var showResetConfirm by remember { mutableStateOf(false) }
+  var pickingGroupRingtone by remember { mutableStateOf(false) }
+
+  val ringtonePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult()
+  ) { res ->
+    if (res.resultCode == Activity.RESULT_OK) {
+      val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+      } else {
+        @Suppress("DEPRECATION")
+        res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+      }
+      val title = uri?.let { RingtoneManager.getRingtone(context, it)?.getTitle(context) } ?: "System Default"
+      if (pickingGroupRingtone) {
+        onUpdateSettings { it.copy(groupRingtoneUri = uri?.toString().orEmpty(), groupRingtoneTitle = title) }
+      } else {
+        onUpdateSettings { it.copy(customRingtoneUri = uri?.toString().orEmpty(), customRingtoneTitle = title) }
+      }
+    }
+  }
+
+  val accentSwatches = listOf(0xFF00C853L, 0xFF29B6F6L, 0xFFFFFFFFL, 0xFFE6A23CL, 0xFFAB47BCL)
+  val declineSwatches = listOf(0xFFD32F2FL, 0xFFB71C1CL, 0xFFE53935L, 0xFF8E244DL)
+
+  LazyColumn(
+    modifier = modifier
+      .fillMaxSize()
+      .padding(horizontal = 16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
+  ) {
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("Customization & Settings", style = MaterialTheme.typography.headlineMedium)
+        IconButton(
+          onClick = { showResetConfirm = true },
+          modifier = Modifier.testTag("reset_settings_button")
+        ) {
+          Icon(Icons.Default.Refresh, contentDescription = "Reset Settings")
+        }
+      }
+    }
+
+    // Live Preview Card
+    item {
+      Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+          .fillMaxWidth()
+          .border(1.dp, sonic.dividerSubtle, RoundedCornerShape(20.dp))
+          .testTag("settings_live_preview")
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Live Preview", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ContactAvatar(name = "Alex Mercer", photoUri = null, size = 48.dp)
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Alex Mercer", style = MaterialTheme.typography.titleMedium, fontFamily = settings.contactFont.toFontFamily())
+              Text(
+                "+1 555 019 2834",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = settings.numberFont.toFontFamily(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Box(
+              modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color(settings.callButtonColorArgb)),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(Icons.Default.Call, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
+            }
+            Box(
+              modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color(settings.declineButtonColorArgb)),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(Icons.Default.CallEnd, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+          }
+          Text(
+            "Layout: ${settings.incomingCallLayout.label} • Answer: ${settings.answerGestureMode.label}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+      }
+    }
+
+    // Roles & Permissions
+    item {
+      SettingsCard(title = "System Phone Roles") {
+        RoleRow(
+          title = "Default Phone App",
+          subtitle = if (isDefaultDialer) "Sonic Dialer handles all system calls" else "Required for incoming & ongoing call UI",
+          isActive = isDefaultDialer,
+          onAction = onRequestDefaultDialer,
+          testTag = "request_default_dialer_btn"
+        )
+        RoleRow(
+          title = "Caller ID & Spam Screening Role",
+          subtitle = if (isCallScreeningHeld) "Active real-time spam & block rule screening" else "Enable Android CallScreeningService",
+          isActive = isCallScreeningHeld,
+          onAction = onRequestCallScreening,
+          testTag = "request_call_screening_btn"
+        )
+        val hasOverlay = Settings.canDrawOverlays(context)
+        RoleRow(
+          title = "Display Over Apps (Optional)",
+          subtitle = if (hasOverlay) "Granted for floating game overlay" else "Optional for floating overlay over fullscreen games",
+          isActive = hasOverlay,
+          onAction = { SystemTelephonyHelper.openOverlayPermissionSettings(context) },
+          testTag = "request_overlay_btn"
+        )
+      }
+    }
+
+    // Game-Friendly & Accidental Touch Protection
+    item {
+      SettingsCard(title = "Gaming & Accidental Touch Protection") {
+        Text("Incoming Call Presentation", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          IncomingCallLayout.entries.forEach { layout ->
+            FilterChip(
+              selected = settings.incomingCallLayout == layout,
+              onClick = { onUpdateSettings { it.copy(incomingCallLayout = layout) } },
+              label = { Text(layout.label) }
+            )
+          }
+        }
+        Text("Ongoing Call Layout", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OngoingCallLayout.entries.forEach { layout ->
+            FilterChip(
+              selected = settings.ongoingCallLayout == layout,
+              onClick = { onUpdateSettings { it.copy(ongoingCallLayout = layout) } },
+              label = { Text(layout.label) }
+            )
+          }
+        }
+        Text("Answer Gesture", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          AnswerGestureMode.entries.forEach { mode ->
+            FilterChip(
+              selected = settings.answerGestureMode == mode,
+              onClick = { onUpdateSettings { it.copy(answerGestureMode = mode) } },
+              label = { Text(mode.label) }
+            )
+          }
+        }
+        Text("Decline Gesture", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          DeclineGestureMode.entries.forEach { mode ->
+            FilterChip(
+              selected = settings.declineGestureMode == mode,
+              onClick = { onUpdateSettings { it.copy(declineGestureMode = mode) } },
+              label = { Text(mode.label) }
+            )
+          }
+        }
+        Text(
+          "Gesture Sensitivity Threshold (${(settings.gestureSensitivity * 100).toInt()}%)",
+          style = MaterialTheme.typography.bodyMedium
+        )
+        Slider(
+          value = settings.gestureSensitivity,
+          onValueChange = { v -> onUpdateSettings { it.copy(gestureSensitivity = v) } },
+          valueRange = 0.5f..0.95f
+        )
+        SettingSwitchRow(
+          title = "Block Background Tap Dismissal",
+          subtitle = "Random touches outside buttons cannot dismiss call UI",
+          checked = settings.preventBackgroundDismiss,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(preventBackgroundDismiss = v) } }
+        )
+        SettingSwitchRow(
+          title = "In-Game Accidental Touch Guard",
+          subtitle = "Requires deliberate swipe/hold & keeps controls separated",
+          checked = settings.lockControlsInGame,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(lockControlsInGame = v) } }
+        )
+        SettingSwitchRow(
+          title = "Flip Phone Face-Down to Silence",
+          subtitle = "Uses accelerometer only while ringing (0% idle battery)",
+          checked = settings.flipToSilence,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(flipToSilence = v) } }
+        )
+        SettingSwitchRow(
+          title = "Smart Call Screening (Silence Unknown)",
+          subtitle = "Silences unknown non-contact callers automatically",
+          checked = settings.smartCallScreening,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(smartCallScreening = v) } }
+        )
+      }
+    }
+
+    // Performance Engine
+    item {
+      SettingsCard(title = "Performance Engine (4 GB RAM Optimization)") {
+        SettingSwitchRow(
+          title = "Low RAM Mode",
+          subtitle = "Disables decorative animations, reduces image caching, removes extra shadows",
+          checked = settings.lowRamMode,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(lowRamMode = v) } },
+          testTag = "low_ram_mode_switch"
+        )
+        Text("Animation Speed", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          AnimationSpeedOption.entries.forEach { spd ->
+            FilterChip(
+              selected = settings.animationSpeed == spd,
+              onClick = { onUpdateSettings { it.copy(animationSpeed = spd) } },
+              label = { Text(spd.label) }
+            )
+          }
+        }
+        SettingSwitchRow(
+          title = "Dial Pad Haptic Feedback",
+          subtitle = "Crisp tactile feedback on keypad tap",
+          checked = settings.hapticDialPad,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(hapticDialPad = v) } }
+        )
+      }
+    }
+
+    // Visual Customization
+    item {
+      SettingsCard(title = "Appearance & Typography") {
+        Text("Theme Mode", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          SonicThemeMode.entries.forEach { mode ->
+            FilterChip(
+              selected = settings.themeMode == mode,
+              onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
+              label = { Text(mode.label) }
+            )
+          }
+        }
+
+        ColorSwatchRow(
+          title = "Accent Color",
+          swatches = accentSwatches,
+          selected = settings.accentColorArgb,
+          onSelect = { c -> onUpdateSettings { it.copy(accentColorArgb = c) } }
+        )
+        ColorSwatchRow(
+          title = "Call Button Color",
+          swatches = accentSwatches,
+          selected = settings.callButtonColorArgb,
+          onSelect = { c -> onUpdateSettings { it.copy(callButtonColorArgb = c) } }
+        )
+        ColorSwatchRow(
+          title = "Decline Button Color",
+          swatches = declineSwatches,
+          selected = settings.declineButtonColorArgb,
+          onSelect = { c -> onUpdateSettings { it.copy(declineButtonColorArgb = c) } }
+        )
+
+        Text("Keypad Button Size", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          KeypadButtonSize.entries.forEach { size ->
+            FilterChip(
+              selected = settings.keypadButtonSize == size,
+              onClick = { onUpdateSettings { it.copy(keypadButtonSize = size) } },
+              label = { Text(size.label) }
+            )
+          }
+        }
+
+        Text("Keypad Spacing", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          KeypadSpacing.entries.forEach { sp ->
+            FilterChip(
+              selected = settings.keypadSpacing == sp,
+              onClick = { onUpdateSettings { it.copy(keypadSpacing = sp) } },
+              label = { Text(sp.label) }
+            )
+          }
+        }
+
+        Text("Number Font", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FontChoice.entries.forEach { font ->
+            FilterChip(
+              selected = settings.numberFont == font,
+              onClick = { onUpdateSettings { it.copy(numberFont = font) } },
+              label = { Text(font.label) }
+            )
+          }
+        }
+
+        Text("Contact Font", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FontChoice.entries.forEach { font ->
+            FilterChip(
+              selected = settings.contactFont == font,
+              onClick = { onUpdateSettings { it.copy(contactFont = font) } },
+              label = { Text(font.label) }
+            )
+          }
+        }
+
+        Text("Contact Avatar Shape", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          AvatarShapeOption.entries.forEach { shape ->
+            FilterChip(
+              selected = settings.avatarShape == shape,
+              onClick = { onUpdateSettings { it.copy(avatarShape = shape) } },
+              label = { Text(shape.label) }
+            )
+          }
+        }
+
+        Text("Navigation Layout", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          NavLayoutOption.entries.forEach { nav ->
+            FilterChip(
+              selected = settings.navLayout == nav,
+              onClick = { onUpdateSettings { it.copy(navLayout = nav) } },
+              label = { Text(nav.label) }
+            )
+          }
+        }
+
+        Text("Icon Style", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          IconStyleOption.entries.forEach { ic ->
+            FilterChip(
+              selected = settings.iconStyle == ic,
+              onClick = { onUpdateSettings { it.copy(iconStyle = ic) } },
+              label = { Text(ic.label) }
+            )
+          }
+        }
+
+        Text("Call Screen Wallpaper", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          CallWallpaperOption.entries.forEach { wp ->
+            FilterChip(
+              selected = settings.callWallpaper == wp,
+              onClick = { onUpdateSettings { it.copy(callWallpaper = wp) } },
+              label = { Text(wp.label) }
+            )
+          }
+        }
+      }
+    }
+
+    // Dual SIM Customization
+    item {
+      SettingsCard(title = "Dual SIM Management") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          DualSimMode.entries.forEach { mode ->
+            FilterChip(
+              selected = settings.dualSimMode == mode,
+              onClick = { onUpdateSettings { it.copy(dualSimMode = mode) } },
+              label = { Text(mode.label) }
+            )
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedTextField(
+            value = settings.sim1Label,
+            onValueChange = { v -> onUpdateSettings { it.copy(sim1Label = v.take(16)) } },
+            label = { Text("SIM 1 Name") },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+          )
+          OutlinedTextField(
+            value = settings.sim2Label,
+            onValueChange = { v -> onUpdateSettings { it.copy(sim2Label = v.take(16)) } },
+            label = { Text("SIM 2 Name") },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+          )
+        }
+      }
+    }
+
+    // Ringtone, Vibration, Notifications & Carrier Settings
+    item {
+      SettingsCard(title = "Ringtone, Vibration & Carrier") {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+              pickingGroupRingtone = false
+              val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                putExtra(
+                  RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                  settings.customRingtoneUri.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                )
+              }
+              ringtonePicker.launch(intent)
+            }
+            .padding(vertical = 6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column {
+            Text("Default Ringtone (All Contacts)", style = MaterialTheme.typography.bodyLarge)
+            Text(settings.customRingtoneTitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          Text("Select", color = MaterialTheme.colorScheme.primary)
+        }
+
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+              pickingGroupRingtone = true
+              val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                putExtra(
+                  RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                  settings.groupRingtoneUri.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                )
+              }
+              ringtonePicker.launch(intent)
+            }
+            .padding(vertical = 6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column {
+            Text("Favourites / VIP Group Ringtone", style = MaterialTheme.typography.bodyLarge)
+            Text(settings.groupRingtoneTitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          Text("Select", color = MaterialTheme.colorScheme.primary)
+        }
+
+        Text("Vibration Pattern", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          VibrationPatternOption.entries.forEach { vp ->
+            FilterChip(
+              selected = settings.vibrationPattern == vp,
+              onClick = { onUpdateSettings { it.copy(vibrationPattern = vp) } },
+              label = { Text(vp.label) }
+            )
+          }
+        }
+
+        SettingSwitchRow(
+          title = "Wake Screen on Incoming Call",
+          subtitle = "Turns on display when an incoming call arrives",
+          checked = settings.wakeScreenForCalls,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(wakeScreenForCalls = v) } }
+        )
+
+        SettingSwitchRow(
+          title = "High-Importance Call Notifications",
+          subtitle = "Enables heads-up call controls during active apps",
+          checked = settings.highImportanceCallNotifications,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(highImportanceCallNotifications = v) } }
+        )
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable { SystemTelephonyHelper.openCarrierCallSettings(context) }
+        ) {
+          Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(Icons.Default.SettingsPhone, contentDescription = null)
+            Column {
+              Text("Carrier Call Settings", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "Call waiting, call forwarding, call barring & voicemail settings",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showResetConfirm) {
+    AlertDialog(
+      onDismissRequest = { showResetConfirm = false },
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text("Reset All Settings?") },
+      text = { Text("Restores Super AMOLED defaults, fonts, gesture protection, and SIM labels.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            onResetAll()
+            showResetConfirm = false
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = sonic.declineRed)
+        ) {
+          Text("Reset", color = Color.White)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+      }
+    )
+  }
+}
+
+@Composable
+private fun SettingsCard(
+  title: String,
+  content: @Composable () -> Unit
+) {
+  val sonic = LocalSonicColors.current
+  Surface(
+    shape = RoundedCornerShape(18.dp),
+    color = MaterialTheme.colorScheme.surface,
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.dp, sonic.dividerSubtle, RoundedCornerShape(18.dp))
+  ) {
+    Column(
+      modifier = Modifier.padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+      content()
+    }
+  }
+}
+
+@Composable
+private fun RoleRow(
+  title: String,
+  subtitle: String,
+  isActive: Boolean,
+  onAction: () -> Unit,
+  testTag: String
+) {
+  val sonic = LocalSonicColors.current
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (isActive) {
+      Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = sonic.callGreen)
+    } else {
+      TextButton(onClick = onAction, modifier = Modifier.testTag(testTag)) {
+        Text("Enable")
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingSwitchRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  testTag: String? = null
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween
+  ) {
+    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
+    )
+  }
+}
+
+@Composable
+private fun ColorSwatchRow(
+  title: String,
+  swatches: List<Long>,
+  selected: Long,
+  onSelect: (Long) -> Unit
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(title, style = MaterialTheme.typography.bodyMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      swatches.forEach { argb ->
+        val isSel = argb == selected
+        Box(
+          modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color(argb))
+            .border(
+              width = if (isSel) 2.5.dp else 1.dp,
+              color = if (isSel) MaterialTheme.colorScheme.onSurface else Color.Gray,
+              shape = CircleShape
+            )
+            .clickable { onSelect(argb) }
+        )
+      }
+    }
+  }
+}

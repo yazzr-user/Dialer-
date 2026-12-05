@@ -1,0 +1,566 @@
+package com.example.sonicdialer.ui.screens
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Voicemail
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.sonicdialer.data.local.ContactPreferenceEntity
+import com.example.sonicdialer.data.model.ContactItem
+import com.example.sonicdialer.data.model.SimAccountInfo
+import com.example.sonicdialer.data.model.SonicSettings
+import com.example.sonicdialer.data.model.T9MatchResult
+import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.ui.components.AddEditContactDialog
+import com.example.sonicdialer.ui.components.ContactAvatar
+import com.example.sonicdialer.ui.components.SimSelectionDialog
+import com.example.ui.theme.LocalSonicColors
+import com.example.ui.theme.toFontFamily
+
+private data class DialKey(
+  val digit: String,
+  val letters: String
+)
+
+private val DIAL_KEYS = listOf(
+  listOf(DialKey("1", "VM"), DialKey("2", "ABC"), DialKey("3", "DEF")),
+  listOf(DialKey("4", "GHI"), DialKey("5", "JKL"), DialKey("6", "MNO")),
+  listOf(DialKey("7", "PQRS"), DialKey("8", "TUV"), DialKey("9", "WXYZ")),
+  listOf(DialKey("*", ""), DialKey("0", "+"), DialKey("#", ""))
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DialerScreen(
+  dialedDigits: String,
+  contacts: List<ContactItem>,
+  t9Matches: List<T9MatchResult>,
+  contactPreferences: List<ContactPreferenceEntity>,
+  sims: List<SimAccountInfo>,
+  selectedSimSlot: Int?,
+  settings: SonicSettings,
+  onAppendDigit: (String) -> Unit,
+  onDeleteDigit: () -> Unit,
+  onClearDigits: () -> Unit,
+  onSelectNumber: (String) -> Unit,
+  onCycleSim: () -> Unit,
+  onPlaceCall: (String, Int?, Boolean, (List<SimAccountInfo>) -> Unit) -> Unit,
+  onSpeedDial: (Int) -> Boolean,
+  onSaveContact: (String, List<String>) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val context = LocalContext.current
+  val view = LocalView.current
+  val sonic = LocalSonicColors.current
+  val favorites = remember(contacts) { contacts.filter { it.isStarred } }
+  val speedDialMap = remember(contactPreferences) {
+    contactPreferences.mapNotNull { p -> p.speedDialDigit?.let { it to p } }.toMap()
+  }
+
+  var simChooserForNumber by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+  var showAddContactDialog by remember { mutableStateOf(false) }
+
+  Column(
+    modifier = modifier
+      .fillMaxSize()
+      .padding(horizontal = 16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally
+  ) {
+    // Top section: either Favourite Quick Strip (when idle) or T9 Live Contact Suggestions
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth()
+        .widthIn(max = 560.dp)
+    ) {
+      if (dialedDigits.isEmpty()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+          if (favorites.isNotEmpty()) {
+            Text(
+              text = "Favourites",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
+            )
+            LazyRow(
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              contentPadding = PaddingValues(end = 8.dp)
+            ) {
+              items(favorites, key = { it.id }) { contact ->
+                FavouriteQuickTile(
+                  contact = contact,
+                  onCall = {
+                    if (contact.primaryNumber.isNotEmpty()) {
+                      onPlaceCall(contact.primaryNumber, null, false) {
+                        simChooserForNumber = contact.primaryNumber to false
+                      }
+                    }
+                  },
+                  onMessage = {
+                    if (contact.primaryNumber.isNotEmpty()) {
+                      SystemTelephonyHelper.openSmsApp(context, contact.primaryNumber)
+                    }
+                  }
+                )
+              }
+            }
+          } else {
+            Box(
+              modifier = Modifier.fillMaxSize(),
+              contentAlignment = Alignment.Center
+            ) {
+              Text(
+                text = "Tap digits to dial or use T9 smart search",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+              )
+            }
+          }
+        }
+      } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = if (t9Matches.isEmpty()) "No matching contacts" else "${t9Matches.size} suggestions",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                  .clickable { showAddContactDialog = true }
+                  .testTag("add_to_contacts_chip")
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Icon(Icons.Default.PersonAdd, contentDescription = "Add contact", modifier = Modifier.size(15.dp))
+                  Text("Add Contact", style = MaterialTheme.typography.labelSmall)
+                }
+              }
+              Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.clickable { SystemTelephonyHelper.openSmsApp(context, dialedDigits) }
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.Message, contentDescription = "Message", modifier = Modifier.size(15.dp))
+                  Text("SMS", style = MaterialTheme.typography.labelSmall)
+                }
+              }
+            }
+          }
+
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            items(t9Matches, key = { "${it.contact.id}_${it.matchedNumber}" }) { match ->
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(14.dp))
+                  .clickable { onSelectNumber(match.matchedNumber) }
+                  .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                ContactAvatar(
+                  name = match.contact.displayName,
+                  photoUri = match.contact.photoUri,
+                  size = 40.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = match.contact.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  Text(
+                    text = match.matchedNumber,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = settings.numberFont.toFontFamily(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                }
+                IconButton(
+                  onClick = {
+                    onPlaceCall(match.matchedNumber, null, false) {
+                      simChooserForNumber = match.matchedNumber to false
+                    }
+                  }
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Call,
+                    contentDescription = "Call ${match.contact.displayName}",
+                    tint = sonic.callGreen
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Dialed digits readout + SIM badge
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .widthIn(max = 520.dp)
+        .padding(top = 6.dp, bottom = 10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+      if (sims.size > 1) {
+        val activeSim = selectedSimSlot?.let { slot -> sims.firstOrNull { it.slotIndex == slot } }
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier
+            .clickable { onCycleSim() }
+            .testTag("sim_selector_pill")
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.SimCard,
+              contentDescription = "Select SIM",
+              tint = activeSim?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(15.dp)
+            )
+            Text(
+              text = activeSim?.displayName ?: "SIM: Auto (${settings.dualSimMode.label})",
+              style = MaterialTheme.typography.labelSmall
+            )
+          }
+        }
+        Spacer(Modifier.height(6.dp))
+      }
+
+      Text(
+        text = dialedDigits.ifEmpty { " " },
+        style = MaterialTheme.typography.displayLarge.copy(
+          fontSize = if (dialedDigits.length > 12) 28.sp else 36.sp,
+          fontFamily = settings.numberFont.toFontFamily()
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("dialed_number_display")
+      )
+    }
+
+    // Numeric Keypad
+    val keyHeight = settings.keypadButtonSize.heightDp.dp
+    val gap = settings.keypadSpacing.gapDp.dp
+
+    Column(
+      modifier = Modifier
+        .widthIn(max = 420.dp)
+        .fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(gap)
+    ) {
+      DIAL_KEYS.forEach { row ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
+        ) {
+          row.forEach { key ->
+            val speedDigit = key.digit.toIntOrNull()?.takeIf { it in 2..9 }
+            val hasSpeed = speedDigit != null && speedDialMap.containsKey(speedDigit)
+            Surface(
+              shape = CircleShape,
+              color = MaterialTheme.colorScheme.surface,
+              modifier = Modifier
+                .weight(1f)
+                .height(keyHeight)
+                .clip(CircleShape)
+                .border(1.dp, sonic.dividerSubtle.copy(alpha = 0.65f), CircleShape)
+                .combinedClickable(
+                  onClick = {
+                    if (settings.hapticDialPad) {
+                      view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    }
+                    onAppendDigit(key.digit)
+                  },
+                  onLongClick = {
+                    if (settings.hapticDialPad) {
+                      view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    }
+                    when (key.digit) {
+                      "0" -> onAppendDigit("+")
+                      "1" -> SystemTelephonyHelper.callVoicemail(context)
+                      else -> if (speedDigit != null) onSpeedDial(speedDigit)
+                    }
+                  }
+                )
+                .testTag("dial_key_${key.digit}")
+            ) {
+              Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                Text(
+                  text = key.digit,
+                  fontFamily = settings.numberFont.toFontFamily(),
+                  fontSize = 26.sp,
+                  fontWeight = FontWeight.Medium,
+                  color = MaterialTheme.colorScheme.onSurface
+                )
+                if (key.digit == "1") {
+                  Icon(
+                    imageVector = Icons.Default.Voicemail,
+                    contentDescription = "Voicemail",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp)
+                  )
+                } else if (key.letters.isNotEmpty()) {
+                  Text(
+                    text = if (hasSpeed) "• ${key.letters}" else key.letters,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp,
+                    color = if (hasSpeed) sonic.callGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Bottom Call Action Row: Video Call | Emerald Call | Delete / Long-press Clear
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 4.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .height(keyHeight),
+          contentAlignment = Alignment.Center
+        ) {
+          if (dialedDigits.isNotEmpty()) {
+            IconButton(
+              onClick = {
+                onPlaceCall(dialedDigits, null, true) {
+                  simChooserForNumber = dialedDigits to true
+                }
+              },
+              modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .testTag("video_call_button")
+            ) {
+              Icon(
+                imageVector = Icons.Default.Videocam,
+                contentDescription = "Video Call",
+                tint = MaterialTheme.colorScheme.onSurface
+              )
+            }
+          }
+        }
+
+        Surface(
+          shape = CircleShape,
+          color = sonic.callGreen,
+          modifier = Modifier
+            .weight(1f)
+            .height(keyHeight)
+            .clip(CircleShape)
+            .clickable {
+              if (dialedDigits.isNotEmpty()) {
+                onPlaceCall(dialedDigits, null, false) {
+                  simChooserForNumber = dialedDigits to false
+                }
+              }
+            }
+            .testTag("call_button")
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Default.Call,
+              contentDescription = "Place Call",
+              tint = Color.Black,
+              modifier = Modifier.size(30.dp)
+            )
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .height(keyHeight),
+          contentAlignment = Alignment.Center
+        ) {
+          if (dialedDigits.isNotEmpty()) {
+            Box(
+              modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                  onClick = onDeleteDigit,
+                  onLongClick = onClearDigits
+                )
+                .testTag("backspace_button"),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.Backspace,
+                contentDescription = "Delete digit (long press to clear)",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  simChooserForNumber?.let { (number, isVideo) ->
+    SimSelectionDialog(
+      number = number,
+      sims = sims,
+      onSelectSim = { slot ->
+        simChooserForNumber = null
+        onPlaceCall(number, slot, isVideo) {}
+      },
+      onDismiss = { simChooserForNumber = null }
+    )
+  }
+
+  if (showAddContactDialog) {
+    AddEditContactDialog(
+      initialNumbers = listOf(dialedDigits),
+      title = "Add to Contacts",
+      onSave = { name, numbers ->
+        onSaveContact(name, numbers)
+        showAddContactDialog = false
+      },
+      onDismiss = { showAddContactDialog = false }
+    )
+  }
+}
+
+@Composable
+private fun FavouriteQuickTile(
+  contact: ContactItem,
+  onCall: () -> Unit,
+  onMessage: () -> Unit
+) {
+  val sonic = LocalSonicColors.current
+  Surface(
+    shape = RoundedCornerShape(18.dp),
+    color = MaterialTheme.colorScheme.surface,
+    modifier = Modifier
+      .width(126.dp)
+      .border(1.dp, sonic.dividerSubtle, RoundedCornerShape(18.dp))
+      .clickable(onClick = onCall)
+  ) {
+    Column(
+      modifier = Modifier.padding(10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Box(contentAlignment = Alignment.BottomEnd) {
+        ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp)
+        Icon(
+          imageVector = Icons.Default.Star,
+          contentDescription = null,
+          tint = sonic.callGreen,
+          modifier = Modifier.size(14.dp)
+        )
+      }
+      Text(
+        text = contact.displayName,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IconButton(onClick = onCall, modifier = Modifier.size(32.dp)) {
+          Icon(Icons.Default.Call, contentDescription = "Call", tint = sonic.callGreen, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = onMessage, modifier = Modifier.size(32.dp)) {
+          Icon(Icons.AutoMirrored.Filled.Message, contentDescription = "SMS", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+      }
+    }
+  }
+}
