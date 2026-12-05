@@ -17,11 +17,16 @@ import com.example.sonicdialer.data.model.CallLogItem
 import com.example.sonicdialer.data.model.CallerIdentity
 import com.example.sonicdialer.data.model.ContactItem
 import com.example.sonicdialer.data.model.DualSimMode
+import com.example.sonicdialer.data.model.ButtonPressType
+import com.example.sonicdialer.data.model.PhysicalButton
+import com.example.sonicdialer.data.model.PhysicalButtonAction
 import com.example.sonicdialer.data.model.SimAccountInfo
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SpamStatus
 import com.example.sonicdialer.data.model.T9MatchResult
 import com.example.sonicdialer.telecom.CallReminderReceiver
+import com.example.sonicdialer.telecom.PhysicalButtonController
+import com.example.sonicdialer.telecom.PhysicalButtonEventResult
 import com.example.sonicdialer.telecom.PlaceCallResult
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.util.PhoneNumberUtils
@@ -106,6 +111,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
   private val _pendingDetailNumber = MutableStateFlow<String?>(null)
   val pendingDetailNumber: StateFlow<String?> = _pendingDetailNumber.asStateFlow()
+
+  private val _isPhysicalButtonTestActive = MutableStateFlow(false)
+  val isPhysicalButtonTestActive: StateFlow<Boolean> = _isPhysicalButtonTestActive.asStateFlow()
+
+  private val _lastButtonTestResult = MutableStateFlow<PhysicalButtonEventResult?>(null)
+  val lastButtonTestResult: StateFlow<PhysicalButtonEventResult?> = _lastButtonTestResult.asStateFlow()
 
   private var mediaPlayer: MediaPlayer? = null
   private var playbackJob: Job? = null
@@ -242,6 +253,51 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun toggleCallSpeaker() = container.callManager.toggleSpeaker()
 
   fun endActiveCall() = container.callManager.disconnectPrimary()
+
+  fun setIslandExpanded(expanded: Boolean) = container.callManager.setIslandExpanded(expanded)
+
+  fun setPhysicalButtonTestActive(active: Boolean) {
+    _isPhysicalButtonTestActive.value = active
+    if (!active) _lastButtonTestResult.value = null
+  }
+
+  fun reportButtonTestResult(result: PhysicalButtonEventResult) {
+    _lastButtonTestResult.value = result
+  }
+
+  fun triggerSimulatedButtonAction(
+    button: PhysicalButton,
+    pressType: ButtonPressType
+  ) {
+    val currentSettings = container.callManager.currentSettings
+    if (!button.isSupportedByAndroid) {
+      _lastButtonTestResult.value = PhysicalButtonEventResult(
+        button = button,
+        pressType = pressType,
+        action = PhysicalButtonAction.NO_ACTION,
+        executed = false,
+        statusMessage = button.supportNote
+      )
+      return
+    }
+    val action = PhysicalButtonController.resolveMappedAction(button, pressType, currentSettings)
+    val session = container.callManager.sessionState.value
+    val executed = if (session.hasCalls) {
+      PhysicalButtonController.isActionUsableForState(action, session.isIncomingRinging).also { usable ->
+        if (usable) container.callManager.executePhysicalButtonAction(action, currentSettings)
+      }
+    } else {
+      action != PhysicalButtonAction.NO_ACTION && action != PhysicalButtonAction.RESTORE_DEFAULT_BEHAVIOR
+    }
+    val suffix = if (session.hasCalls && !executed) " (not applicable in current call state)" else ""
+    _lastButtonTestResult.value = PhysicalButtonEventResult(
+      button = button,
+      pressType = pressType,
+      action = action,
+      executed = executed,
+      statusMessage = "Test: ${button.label} (${pressType.label}) -> ${action.label}$suffix"
+    )
+  }
 
   fun placeCall(
     rawNumber: String,

@@ -71,6 +71,7 @@ import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.ui.components.DynamicCallPill
 import com.example.sonicdialer.ui.screens.ContactsScreen
 import com.example.sonicdialer.ui.screens.DialerScreen
+import com.example.sonicdialer.ui.screens.PhysicalButtonsScreen
 import com.example.sonicdialer.ui.screens.RecentsScreen
 import com.example.sonicdialer.ui.screens.SettingsScreen
 import com.example.sonicdialer.ui.screens.ShieldAndRecordingsScreen
@@ -84,6 +85,7 @@ object SonicRoutes {
   const val CONTACTS = "contacts"
   const val SHIELD = "shield"
   const val SETTINGS = "settings"
+  const val PHYSICAL_BUTTONS = "physical_buttons"
 }
 
 private data class NavTab(
@@ -130,6 +132,7 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
   val callFeedbackMessage by viewModel.callFeedbackMessage.collectAsStateWithLifecycle()
   val requestedRoute by viewModel.requestedRoute.collectAsStateWithLifecycle()
   val pendingDetailNumber by viewModel.pendingDetailNumber.collectAsStateWithLifecycle()
+  val lastButtonTestResult by viewModel.lastButtonTestResult.collectAsStateWithLifecycle()
 
   var dismissDefaultBanner by remember { mutableStateOf(false) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -274,7 +277,6 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                 Intent(context, InCallActivity::class.java).apply {
                   addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                      Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                       Intent.FLAG_ACTIVITY_SINGLE_TOP
                   )
                 }
@@ -284,7 +286,9 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
             onToggleSpeaker = viewModel::toggleCallSpeaker,
             onEndCall = viewModel::endActiveCall,
             onAnswer = viewModel::answerIncomingCall,
-            onDecline = viewModel::declineIncomingCall
+            onDecline = viewModel::declineIncomingCall,
+            desiredExpanded = callSession.isIslandExpanded,
+            onExpandedChanged = viewModel::setIslandExpanded
           )
         }
 
@@ -385,7 +389,12 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                 onBlockNumber = viewModel::addBlockRule,
                 onReportSpam = { viewModel.reportSpam(it) },
                 onScheduleReminder = viewModel::scheduleReminder,
-                onSaveContact = viewModel::saveNewContact
+                onSaveContact = viewModel::saveNewContact,
+                recordings = recordings,
+                playbackState = playbackState,
+                onTogglePlayRecording = viewModel::togglePlayRecording,
+                onRenameRecording = viewModel::renameRecording,
+                onDeleteRecording = viewModel::deleteRecording
               )
             }
 
@@ -456,7 +465,23 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                   }
                 },
                 onUpdateSettings = viewModel::updateSettings,
-                onResetAll = viewModel::resetAllSettings
+                onResetAll = viewModel::resetAllSettings,
+                onOpenPhysicalButtons = {
+                  navController.navigate(SonicRoutes.PHYSICAL_BUTTONS) {
+                    launchSingleTop = true
+                  }
+                }
+              )
+            }
+
+            composable(SonicRoutes.PHYSICAL_BUTTONS) {
+              PhysicalButtonsScreen(
+                settings = settings,
+                lastTestResult = lastButtonTestResult,
+                onSetTestActive = viewModel::setPhysicalButtonTestActive,
+                onTriggerTestAction = viewModel::triggerSimulatedButtonAction,
+                onUpdateSettings = viewModel::updateSettings,
+                onBack = { navController.popBackStack() }
               )
             }
           }

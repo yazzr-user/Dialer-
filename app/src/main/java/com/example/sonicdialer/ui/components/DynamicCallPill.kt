@@ -65,12 +65,20 @@ fun DynamicCallPill(
   onEndCall: () -> Unit,
   onAnswer: () -> Unit = {},
   onDecline: () -> Unit = {},
+  desiredExpanded: Boolean? = null,
+  onExpandedChanged: ((Boolean) -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val primary = session.primaryCall ?: return
   val sonic = LocalSonicColors.current
   val isRinging = primary.state == Call.STATE_RINGING
-  var expanded by remember(primary.callId) { mutableStateOf(false) }
+  var expanded by remember(primary.callId) { mutableStateOf(desiredExpanded ?: false) }
+
+  androidx.compose.runtime.LaunchedEffect(desiredExpanded) {
+    if (desiredExpanded != null) {
+      expanded = desiredExpanded
+    }
+  }
 
   val callerLabel = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number
   val statusLabel = when (primary.state) {
@@ -183,7 +191,11 @@ fun DynamicCallPill(
           }
         } else {
           IconButton(
-            onClick = { expanded = !expanded },
+            onClick = {
+              val next = !expanded
+              expanded = next
+              onExpandedChanged?.invoke(next)
+            },
             modifier = Modifier
               .size(48.dp)
               .testTag("dynamic_pill_expand_btn")

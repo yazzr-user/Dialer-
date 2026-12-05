@@ -2,6 +2,7 @@ package com.example.sonicdialer.telecom
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -23,10 +24,12 @@ import com.example.sonicdialer.data.local.SonicPreferencesRepository
 import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.CallerIdSource
 import com.example.sonicdialer.data.model.CallerIdentity
+import com.example.sonicdialer.data.model.PhysicalButtonAction
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SpamStatus
 import com.example.sonicdialer.data.model.VibrationPatternOption
 import com.example.sonicdialer.data.repository.CallerIdRepository
+import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
 import com.example.sonicdialer.util.PhoneNumberUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +68,11 @@ data class CallSessionState(
   val audioState: CallAudioUiState = CallAudioUiState(),
   val activeDurationSeconds: Long = 0L,
   val isRingerSilenced: Boolean = false,
-  val isCompactMinimized: Boolean = false
+  val isCompactMinimized: Boolean = false,
+  val isIslandExpanded: Boolean = false,
+  val isDialpadVisible: Boolean = false,
+  val areControlsVisible: Boolean = true,
+  val uiModeOverride: CallDisplayMode? = null
 ) {
   val hasCalls: Boolean get() = calls.isNotEmpty()
   val isIncomingRinging: Boolean
@@ -175,7 +182,10 @@ class SonicCallManager(
         onDecline = { rejectActiveRinging() },
         onToggleMute = { toggleMute() },
         onToggleSpeaker = { toggleSpeaker() },
-        onEndCall = { disconnectPrimary() }
+        onEndCall = { disconnectPrimary() },
+        onExpandedChanged = { expanded ->
+          _sessionState.value = _sessionState.value.copy(isIslandExpanded = expanded)
+        }
       )
     }
     reconcileActiveCalls()
@@ -411,6 +421,13 @@ class SonicCallManager(
       val number = extractNumber(call)
       val identity = resolvedIdentities[id]
 
+      val anyOtherActive = activeCalls.entries.any { (otherId, otherCall) ->
+        otherId != id && getEffectiveCallState(otherCall, otherId) == Call.STATE_ACTIVE
+      }
+      if (!anyOtherActive && recordingManager.state.value.isRecording) {
+        recordingManager.stopRecording()
+      }
+
       if (shouldNotifyMissed(id, state, cause)) {
         notifyMissedOnce(id, number, identity?.displayName, call)
       } else if (!ringingCallIds.contains(id) && !userHandledCallIds.contains(id)) {
@@ -466,9 +483,11 @@ class SonicCallManager(
     name: String?,
     settings: SonicSettings
   ) {
+    if (!settings.callRecordingEnabled) return
     if (autoRecordTriggeredForCallIds.contains(callId)) return
     val pref = findContactPrefSync(number) ?: contactPreferenceDao.findByNumber(number)
-    if (pref?.autoRecordAllowed == true && recordingManager.hasRecordPermission()) {
+    val shouldRecord = settings.autoRecordAllCalls || pref?.autoRecordAllowed == true
+    if (shouldRecord && recordingManager.hasRecordPermission()) {
       autoRecordTriggeredForCallIds.add(callId)
       recordingManager.startRecording(number, name, settings.recordingQuality)
     }
@@ -623,7 +642,103 @@ class SonicCallManager(
     _sessionState.value = _sessionState.value.copy(isCompactMinimized = minimized)
   }
 
+  fun setIslandExpanded(expanded: Boolean) {
+    _sessionState.value = _sessionState.value.copy(isIslandExpanded = expanded)
+    syncFloatingOverlay()
+  }
+
+  fun setDialpadVisible(visible: Boolean) {
+    _sessionState.value = _sessionState.value.copy(isDialpadVisible = visible)
+  }
+
+  fun setControlsVisible(visible: Boolean) {
+    _sessionState.value = _sessionState.value.copy(areControlsVisible = visible)
+  }
+
+  fun setUiModeOverride(mode: CallDisplayMode?) {
+    _sessionState.value = _sessionState.value.copy(uiModeOverride = mode)
+    updateServiceNotification()
+    syncFloatingOverlay()
+  }
+
+  fun executePhysicalButtonAction(action: PhysicalButtonAction, settings: SonicSettings) {
+    val current = _sessionState.value
+    when (action) {
+      PhysicalButtonAction.ANSWER_CALL -> answerActiveRinging()
+      PhysicalButtonAction.DECLINE_CALL -> rejectActiveRinging(null)
+      PhysicalButtonAction.REJECT_WITH_SMS -> {
+        val sms = settings.rejectWithSmsTemplate.ifBlank { "I'll call you back soon." }
+        rejectActiveRinging(sms)
+      }
+      PhysicalButtonAction.END_CALL -> if (!current.isIncomingRinging) disconnectPrimary()
+      PhysicalButtonAction.TOGGLE_MUTE -> if (!current.isIncomingRinging) toggleMute()
+      PhysicalButtonAction.TOGGLE_SPEAKER -> if (!current.isIncomingRinging) toggleSpeaker()
+      PhysicalButtonAction.OPEN_FULL_CALL_SCREEN -> {
+        _sessionState.value = current.copy(
+          uiModeOverride = CallDisplayMode.FULL_SCREEN,
+          isCompactMinimized = false,
+          isIslandExpanded = false,
+          areControlsVisible = true
+        )
+        openInCallScreen()
+      }
+      PhysicalButtonAction.EXPAND_DYNAMIC_ISLAND -> {
+        _sessionState.value = current.copy(
+          uiModeOverride = CallDisplayMode.DYNAMIC_ISLAND,
+          isIslandExpanded = true
+        )
+        syncFloatingOverlay()
+      }
+      PhysicalButtonAction.COLLAPSE_DYNAMIC_ISLAND -> {
+        _sessionState.value = current.copy(
+          uiModeOverride = CallDisplayMode.DYNAMIC_ISLAND,
+          isIslandExpanded = false,
+          isCompactMinimized = true
+        )
+        syncFloatingOverlay()
+      }
+      PhysicalButtonAction.OPEN_DIALPAD -> {
+        if (!current.isIncomingRinging) {
+          _sessionState.value = current.copy(
+            isDialpadVisible = !current.isDialpadVisible,
+            areControlsVisible = true,
+            uiModeOverride = CallDisplayMode.FULL_SCREEN
+          )
+        }
+      }
+      PhysicalButtonAction.TOGGLE_CALL_INTERFACE -> {
+        val effective = current.uiModeOverride ?: settings.callDisplayMode
+        val next = if (effective == CallDisplayMode.FULL_SCREEN) {
+          CallDisplayMode.DYNAMIC_ISLAND
+        } else {
+          CallDisplayMode.FULL_SCREEN
+        }
+        _sessionState.value = current.copy(
+          uiModeOverride = next,
+          isIslandExpanded = next == CallDisplayMode.DYNAMIC_ISLAND
+        )
+        updateServiceNotification()
+        syncFloatingOverlay()
+      }
+      PhysicalButtonAction.TOGGLE_CALL_CONTROLS -> {
+        _sessionState.value = current.copy(areControlsVisible = !current.areControlsVisible)
+      }
+      PhysicalButtonAction.NO_ACTION,
+      PhysicalButtonAction.RESTORE_DEFAULT_BEHAVIOR -> Unit
+    }
+  }
+
+  private fun openInCallScreen() {
+    val intent = Intent(context, InCallActivity::class.java).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+    runCatching { context.startActivity(intent) }
+  }
+
   fun toggleRecording(quality: com.example.sonicdialer.data.model.RecordingQualityOption) {
+    if (!currentSettings.callRecordingEnabled && !recordingManager.state.value.isRecording) {
+      return
+    }
     if (recordingManager.state.value.isRecording) {
       recordingManager.stopRecording()
     } else {
@@ -798,7 +913,7 @@ class SonicCallManager(
       connectTimeMillis = primary.connectTimeMillis,
       fullScreenIntentEnabled = fullScreenIntentEnabled
     )
-    runCatching {
+    val fgsOk = runCatching {
       val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
       } else {
@@ -810,6 +925,11 @@ class SonicCallManager(
         notification,
         fgsType
       )
+      true
+    }.getOrDefault(false)
+
+    if (!fgsOk) {
+      CallNotificationHelper.postCallNotificationFallback(context, notification)
     }
   }
 
@@ -817,7 +937,8 @@ class SonicCallManager(
     val overlay = floatingOverlay ?: return
     val s = _sessionState.value
     val primary = s.primaryCall
-    val isDynamicIslandMode = currentSettings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND
+    val effectiveMode = s.uiModeOverride ?: currentSettings.callDisplayMode
+    val isDynamicIslandMode = effectiveMode == CallDisplayMode.DYNAMIC_ISLAND
     val hasOverlayPerm = Settings.canDrawOverlays(context)
     val validState = primary != null &&
       primary.state != Call.STATE_DISCONNECTED &&
@@ -844,7 +965,8 @@ class SonicCallManager(
       callerLabel = label,
       statusOrDuration = statusText,
       isMuted = s.audioState.isMuted,
-      isSpeakerOn = s.audioState.route == CallAudioState.ROUTE_SPEAKER
+      isSpeakerOn = s.audioState.route == CallAudioState.ROUTE_SPEAKER,
+      desiredExpanded = s.isIslandExpanded
     )
   }
 

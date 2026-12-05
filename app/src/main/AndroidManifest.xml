@@ -89,7 +89,7 @@
 
         <!-- Dedicated In-Call UI: isolated taskAffinity prevents dragging user's active game into dialer home -->
         <activity
-            android:name=".sonicdialer.ui.call.InCallActivity"
+            android:name=".sonicdialer.sonicdialer.ui.call.InCallActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="false"

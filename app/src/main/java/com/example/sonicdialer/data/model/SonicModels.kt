@@ -101,6 +101,83 @@ enum class RecordingQualityOption(val label: String, val bitRate: Int, val sampl
   HIGH_AAC("High Clarity AAC", 160_000, 44_100)
 }
 
+enum class PhysicalButton(
+  val label: String,
+  val isSupportedByAndroid: Boolean,
+  val supportNote: String
+) {
+  VOLUME_UP(
+    label = "Volume Up",
+    isSupportedByAndroid = true,
+    supportNote = "Supported while Sonic Dialer or the call screen is visible."
+  ),
+  VOLUME_DOWN(
+    label = "Volume Down",
+    isSupportedByAndroid = true,
+    supportNote = "Supported while Sonic Dialer or the call screen is visible."
+  ),
+  POWER(
+    label = "Power Button",
+    isSupportedByAndroid = false,
+    supportNote = "Restricted by Android OS (reserved for screen lock, system power menu & Emergency SOS)."
+  )
+}
+
+enum class ButtonPressType(val label: String) {
+  SINGLE_PRESS("Single Press"),
+  DOUBLE_PRESS("Double Press"),
+  TRIPLE_PRESS("Triple Press"),
+  LONG_PRESS("Long Press")
+}
+
+enum class PhysicalButtonAction(val label: String, val category: String) {
+  ANSWER_CALL("Answer Incoming Call", "Call Actions"),
+  DECLINE_CALL("Decline Incoming Call", "Call Actions"),
+  END_CALL("End Active Call", "Call Actions"),
+  TOGGLE_MUTE("Mute / Unmute Microphone", "Call Actions"),
+  TOGGLE_SPEAKER("Speaker On / Off", "Call Actions"),
+  REJECT_WITH_SMS("Reject with Quick SMS", "Call Actions"),
+  OPEN_FULL_CALL_SCREEN("Open Full Call Screen", "Interface Actions"),
+  EXPAND_DYNAMIC_ISLAND("Expand Dynamic Island Popup", "Interface Actions"),
+  COLLAPSE_DYNAMIC_ISLAND("Collapse Dynamic Island Popup", "Interface Actions"),
+  OPEN_DIALPAD("Open / Toggle Dial Pad", "Interface Actions"),
+  TOGGLE_CALL_INTERFACE("Toggle Call Interface", "Interface Actions"),
+  TOGGLE_CALL_CONTROLS("Show / Hide Call Controls", "Interface Actions"),
+  NO_ACTION("No Action", "Other"),
+  RESTORE_DEFAULT_BEHAVIOR("System Volume Default", "Other")
+}
+
+object PhysicalButtonDefaults {
+  fun defaultMappings(): Map<String, PhysicalButtonAction> = mapOf(
+    mappingKey(PhysicalButton.VOLUME_UP, ButtonPressType.SINGLE_PRESS) to PhysicalButtonAction.ANSWER_CALL,
+    mappingKey(PhysicalButton.VOLUME_DOWN, ButtonPressType.SINGLE_PRESS) to PhysicalButtonAction.DECLINE_CALL,
+    mappingKey(PhysicalButton.VOLUME_UP, ButtonPressType.DOUBLE_PRESS) to PhysicalButtonAction.TOGGLE_SPEAKER,
+    mappingKey(PhysicalButton.VOLUME_DOWN, ButtonPressType.LONG_PRESS) to PhysicalButtonAction.TOGGLE_MUTE,
+    mappingKey(PhysicalButton.VOLUME_UP, ButtonPressType.TRIPLE_PRESS) to PhysicalButtonAction.EXPAND_DYNAMIC_ISLAND
+  )
+
+  fun mappingKey(button: PhysicalButton, pressType: ButtonPressType): String =
+    "${button.name}:${pressType.name}"
+
+  fun encodeMappings(map: Map<String, PhysicalButtonAction>): String =
+    map.entries.joinToString(";") { "${it.key}=${it.value.name}" }
+
+  fun decodeMappings(raw: String?): Map<String, PhysicalButtonAction> {
+    if (raw.isNullOrBlank()) return defaultMappings()
+    val parsed = LinkedHashMap<String, PhysicalButtonAction>()
+    raw.split(";").forEach { entry ->
+      val parts = entry.split("=")
+      if (parts.size == 2) {
+        val action = runCatching { PhysicalButtonAction.valueOf(parts[1]) }.getOrNull()
+        if (action != null && parts[0].contains(":")) {
+          parsed[parts[0]] = action
+        }
+      }
+    }
+    return parsed.ifEmpty { defaultMappings() }
+  }
+}
+
 enum class CallWallpaperOption(val label: String) {
   PURE_BLACK("Pure AMOLED Black"),
   MINIMAL_CHARCOAL("Minimal Charcoal"),
@@ -177,6 +254,12 @@ data class SonicSettings(
   val vibrationPattern: VibrationPatternOption = VibrationPatternOption.STANDARD,
   val highImportanceCallNotifications: Boolean = true,
   val recordingQuality: RecordingQualityOption = RecordingQualityOption.STANDARD_AAC,
+  val callRecordingEnabled: Boolean = true,
+  val autoRecordAllCalls: Boolean = false,
+  val physicalButtonsEnabled: Boolean = true,
+  val longPressDurationMs: Int = 650,
+  val rejectWithSmsTemplate: String = "In a call right now, I'll call you back soon.",
+  val physicalButtonMappings: Map<String, PhysicalButtonAction> = PhysicalButtonDefaults.defaultMappings(),
   val callWallpaper: CallWallpaperOption = CallWallpaperOption.PURE_BLACK,
   val wakeScreenForCalls: Boolean = true,
   val customRingtoneUri: String = "",

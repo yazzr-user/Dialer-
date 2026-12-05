@@ -31,10 +31,15 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +47,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -61,6 +67,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.sonicdialer.SonicDialerApplication
+import com.example.sonicdialer.data.local.CallRecordingEntity
 import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.CallLogFilter
 import com.example.sonicdialer.data.model.CallLogItem
@@ -73,6 +81,7 @@ import com.example.sonicdialer.ui.components.CallerIdBadge
 import com.example.sonicdialer.ui.components.ContactAvatar
 import com.example.sonicdialer.ui.components.ScheduleReminderDialog
 import com.example.sonicdialer.ui.components.SimSelectionDialog
+import com.example.sonicdialer.ui.viewmodel.PlaybackState
 import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
@@ -100,6 +109,11 @@ fun RecentsScreen(
   onReportSpam: (String) -> Unit,
   onScheduleReminder: (String, String?, String, Int) -> Unit,
   onSaveContact: (String, List<String>) -> Unit,
+  recordings: List<CallRecordingEntity> = emptyList(),
+  playbackState: PlaybackState = PlaybackState(),
+  onTogglePlayRecording: (CallRecordingEntity) -> Unit = {},
+  onRenameRecording: (CallRecordingEntity, String) -> Unit = { _, _ -> },
+  onDeleteRecording: (CallRecordingEntity) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -110,6 +124,7 @@ fun RecentsScreen(
   var addContactTarget by remember { mutableStateOf<CallLogItem?>(null) }
   var simChooserNumber by remember { mutableStateOf<String?>(null) }
   var detailTarget by remember { mutableStateOf<CallLogItem?>(null) }
+  var renamingRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
 
   LaunchedEffect(pendingDetailNumber, callLogs) {
     val num = pendingDetailNumber?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -221,7 +236,7 @@ fun RecentsScreen(
           }
         }
       }
-    } else if (callLogs.isEmpty()) {
+    } else if (callLogs.isEmpty() && recordings.isEmpty()) {
       Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
@@ -234,27 +249,125 @@ fun RecentsScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
       ) {
-        items(callLogs, key = { it.id }) { item ->
-          val isExpanded = expandedId == item.id
-          CallLogRowCard(
-            item = item,
-            isExpanded = isExpanded,
-            settings = settings,
-            onToggleExpand = { expandedId = if (isExpanded) null else item.id },
-            onCall = {
-              onPlaceCall(item.number, null, false) {
-                simChooserNumber = item.number
+        if (callLogs.isEmpty()) {
+          item {
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = MaterialTheme.colorScheme.surface,
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, sonic.dividerSubtle, RoundedCornerShape(16.dp))
+            ) {
+              Text(
+                text = "No calls in ${selectedFilter.label}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp)
+              )
+            }
+          }
+        } else {
+          items(callLogs, key = { it.id }) { item ->
+            val isExpanded = expandedId == item.id
+            CallLogRowCard(
+              item = item,
+              isExpanded = isExpanded,
+              settings = settings,
+              onToggleExpand = { expandedId = if (isExpanded) null else item.id },
+              onCall = {
+                onPlaceCall(item.number, null, false) {
+                  simChooserNumber = item.number
+                }
+              },
+              onMessage = { SystemTelephonyHelper.openSmsApp(context, item.number) },
+              onAddContact = { addContactTarget = item },
+              onRemind = { reminderTarget = item },
+              onBlock = {
+                onBlockNumber(BlockRuleType.EXACT_NUMBER, item.number, item.cachedName ?: "Blocked from Recents")
+              },
+              onReportSpam = { onReportSpam(item.number) },
+              onDelete = { onDeleteEntry(item.id) }
+            )
+          }
+        }
+
+        if (recordings.isNotEmpty()) {
+          item {
+            Spacer(Modifier.height(10.dp))
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.testTag("recents_recordings_section")
+            ) {
+              Icon(Icons.Default.GraphicEq, contentDescription = null, tint = sonic.callGreen, modifier = Modifier.size(18.dp))
+              Text(
+                text = "Recent Call Recordings (${recordings.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+              )
+            }
+          }
+          items(recordings.take(20), key = { "rec_${it.id}" }) { rec ->
+            val isThisPlaying = playbackState.playingId == rec.id
+            val recDateText = remember(rec.createdAt) {
+              SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(rec.createdAt))
+            }
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = MaterialTheme.colorScheme.surface,
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, sonic.dividerSubtle.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  IconButton(onClick = { onTogglePlayRecording(rec) }) {
+                    Icon(
+                      imageVector = if (isThisPlaying && playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                      contentDescription = "Play or pause recording",
+                      tint = sonic.callGreen
+                    )
+                  }
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = rec.contactName?.takeIf { it.isNotBlank() } ?: rec.phoneNumber,
+                      style = MaterialTheme.typography.titleMedium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                      text = "$recDateText • ${PhoneNumberUtils.formatDuration(rec.durationMs / 1000L)} • ${rec.fileName}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                  IconButton(onClick = { renamingRecording = rec }) {
+                    Icon(Icons.Default.Edit, contentDescription = "Rename recording")
+                  }
+                  IconButton(onClick = {
+                    val app = context.applicationContext as? SonicDialerApplication ?: return@IconButton
+                    val shareIntent = app.container.recordingRepository.createShareIntent(rec)
+                    if (shareIntent != null) {
+                      context.startActivity(android.content.Intent.createChooser(shareIntent, "Export Recording"))
+                    }
+                  }) {
+                    Icon(Icons.Default.Share, contentDescription = "Share recording")
+                  }
+                  IconButton(onClick = { onDeleteRecording(rec) }) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete recording", tint = sonic.declineRed)
+                  }
+                }
+                if (isThisPlaying && playbackState.durationMs > 0) {
+                  LinearProgressIndicator(
+                    progress = { (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = sonic.callGreen
+                  )
+                }
               }
-            },
-            onMessage = { SystemTelephonyHelper.openSmsApp(context, item.number) },
-            onAddContact = { addContactTarget = item },
-            onRemind = { reminderTarget = item },
-            onBlock = {
-              onBlockNumber(BlockRuleType.EXACT_NUMBER, item.number, item.cachedName ?: "Blocked from Recents")
-            },
-            onReportSpam = { onReportSpam(item.number) },
-            onDelete = { onDeleteEntry(item.id) }
-          )
+            }
+          }
         }
       }
     }
@@ -374,6 +487,38 @@ fun RecentsScreen(
             Text("Close")
           }
         }
+      }
+    )
+  }
+
+  renamingRecording?.let { target ->
+    var newName by remember { mutableStateOf(target.fileName.substringBeforeLast('.')) }
+    AlertDialog(
+      onDismissRequest = { renamingRecording = null },
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text("Rename Recording") },
+      text = {
+        OutlinedTextField(
+          value = newName,
+          onValueChange = { newName = it },
+          label = { Text("File Name") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onRenameRecording(target, newName)
+            renamingRecording = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = sonic.callGreen)
+        ) {
+          Text("Rename", color = Color.Black)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { renamingRecording = null }) { Text("Cancel") }
       }
     )
   }

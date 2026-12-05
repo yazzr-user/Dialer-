@@ -1,19 +1,27 @@
 package com.example
 
 import android.telecom.Call
+import android.view.KeyEvent
 import com.example.sonicdialer.data.local.BlockedRuleEntity
 import com.example.sonicdialer.data.model.BlockRuleType
+import com.example.sonicdialer.data.model.ButtonPressType
 import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.ContactItem
 import com.example.sonicdialer.data.model.ContactPhoneEntry
 import com.example.sonicdialer.data.model.IncomingCallLayout
 import com.example.sonicdialer.data.model.OngoingCallLayout
+import com.example.sonicdialer.data.model.PhysicalButton
+import com.example.sonicdialer.data.model.PhysicalButtonAction
+import com.example.sonicdialer.data.model.PhysicalButtonDefaults
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
 import com.example.sonicdialer.sonicdialer.ui.call.AccidentalTouchMath
+import com.example.sonicdialer.telecom.ButtonTimerScheduler
 import com.example.sonicdialer.telecom.CallNotificationHelper
 import com.example.sonicdialer.telecom.CallRingtonePlayer
 import com.example.sonicdialer.telecom.FloatingCallPillOverlay
+import com.example.sonicdialer.telecom.PhysicalButtonController
+import com.example.sonicdialer.telecom.PhysicalButtonEventResult
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.util.PhoneNumberUtils
 import org.junit.Assert.assertEquals
@@ -105,6 +113,10 @@ class SonicDialerUnitTest {
     assertTrue(defaults.floatingCallPillEnabled)
     assertTrue(defaults.preventBackgroundDismiss)
     assertTrue(defaults.lockControlsInGame)
+    assertTrue(defaults.callRecordingEnabled)
+    assertFalse(defaults.autoRecordAllCalls)
+    assertTrue(defaults.physicalButtonsEnabled)
+    assertEquals(650, defaults.longPressDurationMs)
   }
 
   @Test
@@ -176,5 +188,176 @@ class SonicDialerUnitTest {
         isVip = false
       )
     )
+  }
+
+  private class FakeButtonScheduler : ButtonTimerScheduler {
+    var nowMs: Long = 1000L
+    private data class Scheduled(val runAtMs: Long, val task: () -> Unit, var cancelled: Boolean = false)
+    private val tasks = mutableListOf<Scheduled>()
+
+    override fun schedule(delayMs: Long, task: () -> Unit): Any {
+      val entry = Scheduled(nowMs + delayMs, task)
+      tasks.add(entry)
+      return entry
+    }
+
+    override fun cancel(token: Any?) {
+      (token as? Scheduled)?.cancelled = true
+    }
+
+    fun advanceBy(ms: Long) {
+      nowMs += ms
+      while (true) {
+        val next = tasks
+          .filter { !it.cancelled && it.runAtMs <= nowMs }
+          .minByOrNull { it.runAtMs } ?: break
+        next.cancelled = true
+        next.task()
+      }
+    }
+  }
+
+  @Test
+  fun physicalButtonController_detectsSingleDoubleTripleAndLongPressDuringCalls() {
+    val scheduler = FakeButtonScheduler()
+    val controller = PhysicalButtonController(scheduler = scheduler, clockMs = { scheduler.nowMs })
+    val results = mutableListOf<PhysicalButtonEventResult>()
+    val settings = SonicSettings()
+
+    // 1) Volume Up Single Press while incoming ringing -> Answer Call
+    assertTrue(
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0,
+        hasActiveCalls = true, isIncomingRinging = true, settings = settings
+      ) { results.add(it) }
+    )
+    assertTrue(
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_UP, 0,
+        hasActiveCalls = true, isIncomingRinging = true, settings = settings
+      ) { results.add(it) }
+    )
+    scheduler.advanceBy(PhysicalButtonController.MULTI_TAP_WINDOW_MS + 10)
+    assertEquals(1, results.size)
+    assertEquals(ButtonPressType.SINGLE_PRESS, results[0].pressType)
+    assertEquals(PhysicalButtonAction.ANSWER_CALL, results[0].action)
+    assertTrue(results[0].executed)
+
+    // 2) Volume Up Double Press during active call -> Toggle Speaker
+    results.clear()
+    scheduler.advanceBy(1000L)
+    repeat(2) {
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0,
+        hasActiveCalls = true, isIncomingRinging = false, settings = settings
+      ) { results.add(it) }
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_UP, 0,
+        hasActiveCalls = true, isIncomingRinging = false, settings = settings
+      ) { results.add(it) }
+      scheduler.advanceBy(80L)
+    }
+    scheduler.advanceBy(PhysicalButtonController.MULTI_TAP_WINDOW_MS + 10)
+    assertEquals(1, results.size)
+    assertEquals(ButtonPressType.DOUBLE_PRESS, results[0].pressType)
+    assertEquals(PhysicalButtonAction.TOGGLE_SPEAKER, results[0].action)
+    assertTrue(results[0].executed)
+
+    // 3) Volume Up Triple Press during active call -> Expand Dynamic Island
+    results.clear()
+    scheduler.advanceBy(1000L)
+    repeat(3) {
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0,
+        hasActiveCalls = true, isIncomingRinging = false, settings = settings
+      ) { results.add(it) }
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_UP, 0,
+        hasActiveCalls = true, isIncomingRinging = false, settings = settings
+      ) { results.add(it) }
+      scheduler.advanceBy(60L)
+    }
+    assertEquals(1, results.size)
+    assertEquals(ButtonPressType.TRIPLE_PRESS, results[0].pressType)
+    assertEquals(PhysicalButtonAction.EXPAND_DYNAMIC_ISLAND, results[0].action)
+    assertTrue(results[0].executed)
+
+    // 4) Volume Down Long Press during active call -> Toggle Mute
+    results.clear()
+    scheduler.advanceBy(1000L)
+    controller.handleKeyEvent(
+      KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_DOWN, 0,
+      hasActiveCalls = true, isIncomingRinging = false, settings = settings
+    ) { results.add(it) }
+    scheduler.advanceBy(settings.longPressDurationMs.toLong() + 10L)
+    controller.handleKeyEvent(
+      KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_UP, 0,
+      hasActiveCalls = true, isIncomingRinging = false, settings = settings
+    ) { results.add(it) }
+    assertEquals(1, results.size)
+    assertEquals(ButtonPressType.LONG_PRESS, results[0].pressType)
+    assertEquals(PhysicalButtonAction.TOGGLE_MUTE, results[0].action)
+    assertTrue(results[0].executed)
+  }
+
+  @Test
+  fun physicalButtonController_respectsIdlePassthroughCooldownAndOsRestrictions() {
+    val scheduler = FakeButtonScheduler()
+    val controller = PhysicalButtonController(scheduler = scheduler, clockMs = { scheduler.nowMs })
+    val results = mutableListOf<PhysicalButtonEventResult>()
+    val settings = SonicSettings()
+
+    // Idle state (no calls): must NOT consume volume button events
+    assertFalse(
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0,
+        hasActiveCalls = false, isIncomingRinging = false, settings = settings
+      ) { results.add(it) }
+    )
+    assertTrue(results.isEmpty())
+
+    // Power button must NEVER be consumed
+    assertFalse(
+      controller.handleKeyEvent(
+        KeyEvent.KEYCODE_POWER, KeyEvent.ACTION_DOWN, 0,
+        hasActiveCalls = true, isIncomingRinging = true, settings = settings, testMode = false
+      ) { results.add(it) }
+    )
+    assertTrue(results.isEmpty())
+    assertFalse(PhysicalButton.POWER.isSupportedByAndroid)
+
+    // Critical call action cooldown prevents accidental repeat triggers within 500ms
+    val singleTapSettings = settings.copy(
+      physicalButtonMappings = mapOf(
+        PhysicalButtonDefaults.mappingKey(PhysicalButton.VOLUME_UP, ButtonPressType.SINGLE_PRESS) to
+          PhysicalButtonAction.ANSWER_CALL
+      )
+    )
+    controller.handleKeyEvent(
+      KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0,
+      hasActiveCalls = true, isIncomingRinging = true, settings = singleTapSettings
+    ) { results.add(it) }
+    controller.handleKeyEvent(
+      KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_UP, 0,
+      hasActiveCalls = true, isIncomingRinging = true, settings = singleTapSettings
+    ) { results.add(it) }
+    // Immediate repeat tap 100ms later
+    scheduler.advanceBy(100L)
+    controller.handleKeyEvent(
+      KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0,
+      hasActiveCalls = true, isIncomingRinging = true, settings = singleTapSettings
+    ) { results.add(it) }
+    controller.handleKeyEvent(
+      KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_UP, 0,
+      hasActiveCalls = true, isIncomingRinging = true, settings = singleTapSettings
+    ) { results.add(it) }
+    assertEquals(1, results.size)
+
+    // Mapping encode/decode roundtrip preserves custom rules
+    val custom = mapOf(
+      PhysicalButtonDefaults.mappingKey(PhysicalButton.VOLUME_UP, ButtonPressType.SINGLE_PRESS) to PhysicalButtonAction.OPEN_FULL_CALL_SCREEN,
+      PhysicalButtonDefaults.mappingKey(PhysicalButton.VOLUME_DOWN, ButtonPressType.DOUBLE_PRESS) to PhysicalButtonAction.REJECT_WITH_SMS
+    )
+    assertEquals(custom, PhysicalButtonDefaults.decodeMappings(PhysicalButtonDefaults.encodeMappings(custom)))
   }
 }

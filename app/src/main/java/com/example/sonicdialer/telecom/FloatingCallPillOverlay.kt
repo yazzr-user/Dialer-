@@ -33,7 +33,8 @@ class FloatingCallPillOverlay(
   private val onDecline: () -> Unit,
   private val onToggleMute: () -> Unit,
   private val onToggleSpeaker: () -> Unit,
-  private val onEndCall: () -> Unit
+  private val onEndCall: () -> Unit,
+  private val onExpandedChanged: (Boolean) -> Unit = {}
 ) {
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
   private var containerView: LinearLayout? = null
@@ -56,7 +57,8 @@ class FloatingCallPillOverlay(
     callerLabel: String,
     statusOrDuration: String,
     isMuted: Boolean,
-    isSpeakerOn: Boolean
+    isSpeakerOn: Boolean,
+    desiredExpanded: Boolean = isExpanded
   ) {
     if (!shouldShow || !Settings.canDrawOverlays(context) || windowManager == null) {
       dismiss()
@@ -67,11 +69,10 @@ class FloatingCallPillOverlay(
       attachOverlay()
     }
 
-    if (currentIsRinging != isRinging) {
+    val targetExpanded = if (isRinging) false else desiredExpanded
+    if (currentIsRinging != isRinging || isExpanded != targetExpanded) {
       currentIsRinging = isRinging
-      if (isRinging) {
-        isExpanded = false
-      }
+      isExpanded = targetExpanded
       updateWidthForMode(isRinging)
     }
 
@@ -364,6 +365,7 @@ class FloatingCallPillOverlay(
               isExpanded = !isExpanded
               expandedActionsRow?.visibility = if (isExpanded) View.VISIBLE else View.GONE
               updateWidthForMode(currentIsRinging)
+              onExpandedChanged(isExpanded)
             }
           }
           true
@@ -385,7 +387,6 @@ class FloatingCallPillOverlay(
     val intent = Intent(context, InCallActivity::class.java).apply {
       addFlags(
         Intent.FLAG_ACTIVITY_NEW_TASK or
-          Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
           Intent.FLAG_ACTIVITY_SINGLE_TOP
       )
     }

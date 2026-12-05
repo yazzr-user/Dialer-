@@ -10,6 +10,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.telecom.CallAudioState
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,10 +24,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MainActivity
 import com.example.sonicdialer.SonicDialerApplication
-import com.example.sonicdialer.data.model.SonicSettings
+import com.example.sonicdialer.data.model.CallDisplayMode
+import com.example.sonicdialer.telecom.PhysicalButtonController
 import com.example.ui.theme.SonicDialerTheme
 
 class InCallActivity : ComponentActivity() {
+
+  private val physicalButtonController = PhysicalButtonController()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -109,11 +113,39 @@ class InCallActivity : ComponentActivity() {
             },
             onPlayDtmf = { ch -> callManager.playDtmf(ch) },
             onStopDtmf = { callManager.stopDtmf() },
-            onReturnToGame = { moveTaskToBack(true) }
+            onReturnToGame = { moveTaskToBack(true) },
+            onToggleDialpad = { visible -> callManager.setDialpadVisible(visible) },
+            onUiExpandedChanged = { expanded ->
+              callManager.setUiModeOverride(
+                if (expanded) CallDisplayMode.FULL_SCREEN else CallDisplayMode.DYNAMIC_ISLAND
+              )
+            }
           )
         }
       }
     }
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val callManager = (application as? SonicDialerApplication)?.container?.callManager
+    if (callManager != null) {
+      val session = callManager.sessionState.value
+      val consumed = physicalButtonController.handleKeyEvent(
+        keyCode = event.keyCode,
+        action = event.action,
+        repeatCount = event.repeatCount,
+        hasActiveCalls = session.hasCalls,
+        isIncomingRinging = session.isIncomingRinging,
+        settings = callManager.currentSettings,
+        testMode = false
+      ) { result ->
+        if (result.executed) {
+          callManager.executePhysicalButtonAction(result.action, callManager.currentSettings)
+        }
+      }
+      if (consumed) return true
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -137,6 +169,7 @@ class InCallActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    physicalButtonController.reset()
     (application as? SonicDialerApplication)?.container?.callManager?.setInCallActivityForeground(false)
     super.onDestroy()
   }

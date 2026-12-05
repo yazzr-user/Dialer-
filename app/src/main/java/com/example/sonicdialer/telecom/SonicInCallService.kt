@@ -70,12 +70,17 @@ class SonicInCallService : InCallService() {
       val intent = Intent(this, InCallActivity::class.java).apply {
         addFlags(
           Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
             Intent.FLAG_ACTIVITY_SINGLE_TOP or
             Intent.FLAG_ACTIVITY_NO_USER_ACTION
         )
       }
-      runCatching { startActivity(intent) }
+      val launched = runCatching {
+        startActivity(intent)
+        true
+      }.getOrDefault(false)
+      if (!launched) {
+        manager.refreshActiveNotification()
+      }
     }
   }
 

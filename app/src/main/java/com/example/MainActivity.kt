@@ -2,18 +2,21 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.example.sonicdialer.SonicDialerApplication
 import com.example.sonicdialer.telecom.CallNotificationHelper
+import com.example.sonicdialer.telecom.PhysicalButtonController
 import com.example.sonicdialer.ui.SonicDialerApp
 import com.example.sonicdialer.ui.viewmodel.DialerViewModel
 
 class MainActivity : ComponentActivity() {
 
   private val dialerViewModel: DialerViewModel by viewModels()
+  private val physicalButtonController = PhysicalButtonController()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -22,6 +25,33 @@ class MainActivity : ComponentActivity() {
     setContent {
       SonicDialerApp(viewModel = dialerViewModel)
     }
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val inTestMode = dialerViewModel.isPhysicalButtonTestActive.value
+    val callManager = (application as? SonicDialerApplication)?.container?.callManager
+    if (callManager != null) {
+      val session = callManager.sessionState.value
+      if (inTestMode || session.hasCalls) {
+        val consumed = physicalButtonController.handleKeyEvent(
+          keyCode = event.keyCode,
+          action = event.action,
+          repeatCount = event.repeatCount,
+          hasActiveCalls = session.hasCalls,
+          isIncomingRinging = session.isIncomingRinging,
+          settings = callManager.currentSettings,
+          testMode = inTestMode
+        ) { result ->
+          if (inTestMode) {
+            dialerViewModel.reportButtonTestResult(result)
+          } else if (result.executed) {
+            callManager.executePhysicalButtonAction(result.action, callManager.currentSettings)
+          }
+        }
+        if (consumed) return true
+      }
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -44,6 +74,11 @@ class MainActivity : ComponentActivity() {
   override fun onStop() {
     isForeground = false
     super.onStop()
+  }
+
+  override fun onDestroy() {
+    physicalButtonController.reset()
+    super.onDestroy()
   }
 
   private fun handleIncomingIntent(intent: Intent?) {

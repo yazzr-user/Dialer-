@@ -1,7 +1,9 @@
 package com.example.sonicdialer.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -32,8 +34,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Hardware
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsPhone
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +48,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -63,6 +71,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -80,9 +89,12 @@ import com.example.sonicdialer.data.model.KeypadButtonSize
 import com.example.sonicdialer.data.model.KeypadSpacing
 import com.example.sonicdialer.data.model.NavLayoutOption
 import com.example.sonicdialer.data.model.OngoingCallLayout
+import com.example.sonicdialer.data.model.RecordingQualityOption
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
 import com.example.sonicdialer.data.model.VibrationPatternOption
+import com.example.sonicdialer.telecom.CallNotificationHelper
+import com.example.sonicdialer.telecom.NotificationDiagnostics
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.ui.components.ContactAvatar
 import com.example.ui.theme.LocalSonicColors
@@ -98,6 +110,7 @@ fun SettingsScreen(
   onRequestCallScreening: () -> Unit,
   onUpdateSettings: ((SonicSettings) -> SonicSettings) -> Unit,
   onResetAll: () -> Unit,
+  onOpenPhysicalButtons: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -134,6 +147,12 @@ fun SettingsScreen(
         onUpdateSettings { it.copy(customRingtoneUri = uri?.toString().orEmpty(), customRingtoneTitle = title) }
       }
     }
+  }
+
+  val singlePermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) {
+    resumeTick++
   }
 
   val accentSwatches = listOf(0xFF00C853L, 0xFF29B6F6L, 0xFFFFFFFFL, 0xFFE6A23CL, 0xFFAB47BCL)
@@ -330,6 +349,193 @@ fun SettingsScreen(
             isActive = canFullScreen,
             onAction = { SystemTelephonyHelper.openFullScreenIntentSettings(context) },
             testTag = "request_fullscreen_intent_btn"
+          )
+        }
+      }
+    }
+
+    // Notification Permission & Diagnostics
+    item {
+      val diag = remember(resumeTick, isDefaultDialer) { NotificationDiagnostics.inspect(context) }
+      SettingsCard(title = "Notification & Alert Diagnostics") {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = if (diag.hasAnyIssue) sonic.warningAmber.copy(alpha = 0.12f) else sonic.callGreen.copy(alpha = 0.12f),
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(
+              1.dp,
+              if (diag.hasAnyIssue) sonic.warningAmber.copy(alpha = 0.45f) else sonic.callGreen.copy(alpha = 0.45f),
+              RoundedCornerShape(14.dp)
+            )
+            .testTag("notification_diagnostics_card")
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(
+              imageVector = if (diag.hasAnyIssue) Icons.Default.Warning else Icons.Default.NotificationsActive,
+              contentDescription = null,
+              tint = if (diag.hasAnyIssue) sonic.warningAmber else sonic.callGreen
+            )
+            Text(
+              text = diag.buildExplanation(),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+          }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          RoleRow(
+            title = "Android 13+ Notification Permission",
+            subtitle = if (diag.postNotificationsGranted) "POST_NOTIFICATIONS granted" else "Tap Enable to allow ongoing & incoming call notifications",
+            isActive = diag.postNotificationsGranted,
+            onAction = { singlePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+            testTag = "diag_post_notifications_btn"
+          )
+        }
+        RoleRow(
+          title = "App Notifications Enabled",
+          subtitle = if (diag.areNotificationsEnabled) "System notifications allowed" else "Blocked in Android Notification Settings",
+          isActive = diag.areNotificationsEnabled,
+          onAction = { NotificationDiagnostics.openAppNotificationSettings(context) },
+          testTag = "diag_app_notifications_btn"
+        )
+        RoleRow(
+          title = "Incoming Calls Channel (High Priority)",
+          subtitle = if (diag.incomingChannelEnabled && diag.incomingChannelHighImportance) {
+            "High priority enabled for full-screen & popup alerts"
+          } else {
+            "Enable High priority in Channel Settings for reliable incoming call UI"
+          },
+          isActive = diag.incomingChannelEnabled && diag.incomingChannelHighImportance,
+          onAction = { NotificationDiagnostics.openChannelSettings(context, CallNotificationHelper.CHANNEL_INCOMING) },
+          testTag = "diag_incoming_channel_btn"
+        )
+        RoleRow(
+          title = "Ongoing Calls Channel",
+          subtitle = if (diag.ongoingChannelEnabled) "Active ongoing call status bar enabled" else "Disabled in Android Settings",
+          isActive = diag.ongoingChannelEnabled,
+          onAction = { NotificationDiagnostics.openChannelSettings(context, CallNotificationHelper.CHANNEL_ONGOING) },
+          testTag = "diag_ongoing_channel_btn"
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          OutlinedButton(
+            onClick = { NotificationDiagnostics.openAppNotificationSettings(context) },
+            modifier = Modifier.weight(1f)
+          ) {
+            Text("Notification Settings")
+          }
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            OutlinedButton(
+              onClick = { SystemTelephonyHelper.openFullScreenIntentSettings(context) },
+              modifier = Modifier.weight(1f)
+            ) {
+              Text("Full-Screen Alert")
+            }
+          }
+        }
+      }
+    }
+
+    // Physical Button Customization Entry
+    item {
+      SettingsCard(title = "Physical Button Customization") {
+        SettingSwitchRow(
+          title = "Physical Button Call Controls",
+          subtitle = "Assign Single, Double, Triple, or Long Press on Volume Up / Down during calls",
+          checked = settings.physicalButtonsEnabled,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(physicalButtonsEnabled = v) } },
+          testTag = "physical_buttons_settings_switch"
+        )
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenPhysicalButtons)
+            .testTag("open_physical_buttons_btn")
+        ) {
+          Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(Icons.Default.Hardware, contentDescription = null, tint = sonic.callGreen)
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Configure Volume Key Shortcuts", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "${settings.physicalButtonMappings.size} rule(s) active • Long press ${settings.longPressDurationMs} ms",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null)
+          }
+        }
+      }
+    }
+
+    // Call Recording Controls & Privacy
+    item {
+      val hasMicPerm = remember(resumeTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+          PackageManager.PERMISSION_GRANTED
+      }
+      SettingsCard(title = "Call Recording") {
+        SettingSwitchRow(
+          title = "Enable Call Recording",
+          subtitle = "Allows manual recording from the call screen when supported by this device",
+          checked = settings.callRecordingEnabled,
+          onCheckedChange = { v ->
+            onUpdateSettings {
+              it.copy(
+                callRecordingEnabled = v,
+                autoRecordAllCalls = if (v) it.autoRecordAllCalls else false
+              )
+            }
+          },
+          testTag = "call_recording_enabled_switch"
+        )
+        SettingSwitchRow(
+          title = "Auto-Record All Calls",
+          subtitle = "Automatically records answered calls on supported Android/OEM hardware (requires Mic permission)",
+          checked = settings.autoRecordAllCalls,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(autoRecordAllCalls = v) } },
+          testTag = "auto_record_all_switch"
+        )
+        Text("Recording Audio Quality", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          RecordingQualityOption.entries.forEach { q ->
+            FilterChip(
+              selected = settings.recordingQuality == q,
+              onClick = { onUpdateSettings { it.copy(recordingQuality = q) } },
+              label = { Text(q.label) }
+            )
+          }
+        }
+        RoleRow(
+          title = "Microphone Permission",
+          subtitle = if (hasMicPerm) "RECORD_AUDIO granted for active call recording" else "Required before recording can start",
+          isActive = hasMicPerm,
+          onAction = { singlePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+          testTag = "recording_mic_permission_btn"
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Icon(Icons.Default.FiberManualRecord, contentDescription = null, tint = sonic.declineRed, modifier = Modifier.size(14.dp))
+          Text(
+            "Saved only in app-private storage (never uploaded). Recent recordings appear in Recents & Shield -> Recordings. Check local call recording consent laws; Android 13 OEMs may block remote-party line audio.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
           )
         }
       }

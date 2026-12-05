@@ -105,6 +105,8 @@ fun InCallScreen(
   onPlayDtmf: (Char) -> Unit,
   onStopDtmf: () -> Unit,
   onReturnToGame: () -> Unit,
+  onToggleDialpad: ((Boolean) -> Unit)? = null,
+  onUiExpandedChanged: ((Boolean) -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val primary = session.primaryCall ?: return
@@ -115,6 +117,7 @@ fun InCallScreen(
     isRinging,
     forceFullScreen,
     isSelectAccount,
+    session.uiModeOverride,
     settings.callDisplayMode,
     settings.incomingCallLayout,
     settings.ongoingCallLayout
@@ -122,6 +125,8 @@ fun InCallScreen(
     mutableStateOf(
       when {
         forceFullScreen || isSelectAccount -> true
+        session.uiModeOverride == CallDisplayMode.FULL_SCREEN -> true
+        session.uiModeOverride == CallDisplayMode.DYNAMIC_ISLAND -> false
         settings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND -> false
         isRinging -> settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN
         primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING -> true
@@ -139,8 +144,12 @@ fun InCallScreen(
     onPresentationChanged(isExpanded)
   }
 
-  var showDtmf by remember { mutableStateOf(false) }
+  var showDtmf by remember { mutableStateOf(session.isDialpadVisible) }
   var showQuickSmsDialog by remember { mutableStateOf(false) }
+
+  LaunchedEffect(session.isDialpadVisible) {
+    showDtmf = session.isDialpadVisible
+  }
 
   val backgroundModifier = if (!isExpanded) {
     // Translucent top overlay card: keeps the user's running game/app visible underneath
@@ -191,7 +200,10 @@ fun InCallScreen(
         onToggleMute = onToggleMute,
         onToggleSpeaker = onToggleSpeaker,
         onToggleRecord = onToggleRecord,
-        onExpand = { isExpanded = true },
+        onExpand = {
+          isExpanded = true
+          onUiExpandedChanged?.invoke(true)
+        },
         onReturnToGame = onReturnToGame,
         modifier = Modifier
           .align(Alignment.TopCenter)
@@ -208,8 +220,15 @@ fun InCallScreen(
         availableSims = availableSims,
         forceFullScreen = forceFullScreen,
         showDtmf = showDtmf,
-        onToggleDtmf = { showDtmf = !showDtmf },
-        onCollapseToCompact = { isExpanded = false },
+        onToggleDtmf = {
+          val next = !showDtmf
+          showDtmf = next
+          onToggleDialpad?.invoke(next)
+        },
+        onCollapseToCompact = {
+          isExpanded = false
+          onUiExpandedChanged?.invoke(false)
+        },
         onReturnToGame = onReturnToGame,
         onAnswer = onAnswer,
         onDecline = { onDecline(null) },
@@ -383,9 +402,14 @@ private fun CompactGameCallCard(
           )
           CompactRoundIcon(
             icon = if (recordingState.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
-            label = if (recordingState.isRecording) "Stop Rec" else "Record",
+            label = when {
+              recordingState.isRecording -> "Stop Rec"
+              !settings.callRecordingEnabled -> "Rec Off"
+              else -> "Record"
+            },
             active = recordingState.isRecording,
             activeTint = sonic.declineRed,
+            enabled = settings.callRecordingEnabled || recordingState.isRecording,
             onClick = onToggleRecord
           )
           CompactRoundIcon(
@@ -635,6 +659,31 @@ private fun FullScreenCallLayout(
         onAnswer = onAnswer,
         onDecline = onDecline
       )
+    } else if (!session.areControlsVisible) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Text(
+          text = "Call controls hidden by hardware button shortcut",
+          style = MaterialTheme.typography.labelMedium,
+          color = Color(0xFF9AA0A6)
+        )
+        Surface(
+          shape = CircleShape,
+          color = sonic.declineRed,
+          modifier = Modifier
+            .size(70.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onEndCall)
+            .testTag("end_call_button")
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(32.dp))
+          }
+        }
+      }
     } else {
       val hasBluetooth = (session.audioState.supportedRoutes and CallAudioState.ROUTE_BLUETOOTH) != 0
       Column(
@@ -679,8 +728,13 @@ private fun FullScreenCallLayout(
           )
           CallGridButton(
             icon = if (recordingState.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
-            label = if (recordingState.isRecording) "Stop Rec" else "Record",
+            label = when {
+              recordingState.isRecording -> "Stop Rec"
+              !settings.callRecordingEnabled -> "Rec Off"
+              else -> "Record"
+            },
             active = recordingState.isRecording,
+            enabled = settings.callRecordingEnabled || recordingState.isRecording,
             onClick = onToggleRecord
           )
         }
@@ -733,6 +787,7 @@ private fun CompactRoundIcon(
   label: String,
   active: Boolean,
   activeTint: Color = Color.White,
+  enabled: Boolean = true,
   onClick: () -> Unit
 ) {
   Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -740,19 +795,29 @@ private fun CompactRoundIcon(
       modifier = Modifier
         .size(46.dp)
         .clip(CircleShape)
-        .background(if (active) activeTint else Color(0xFF1F2227))
-        .clickable(onClick = onClick),
+        .background(
+          when {
+            !enabled -> Color(0xFF14161A)
+            active -> activeTint
+            else -> Color(0xFF1F2227)
+          }
+        )
+        .clickable(enabled = enabled, onClick = onClick),
       contentAlignment = Alignment.Center
     ) {
       Icon(
         imageVector = icon,
         contentDescription = label,
-        tint = if (active && activeTint == Color.White) Color.Black else Color.White,
+        tint = when {
+          !enabled -> Color(0xFF555961)
+          active && activeTint == Color.White -> Color.Black
+          else -> Color.White
+        },
         modifier = Modifier.size(22.dp)
       )
     }
     Spacer(Modifier.height(3.dp))
-    Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA0A6))
+    Text(label, style = MaterialTheme.typography.labelSmall, color = if (enabled) Color(0xFF9AA0A6) else Color(0xFF555961))
   }
 }
 

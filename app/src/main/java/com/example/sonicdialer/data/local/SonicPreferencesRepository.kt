@@ -24,6 +24,7 @@ import com.example.sonicdialer.data.model.KeypadButtonSize
 import com.example.sonicdialer.data.model.KeypadSpacing
 import com.example.sonicdialer.data.model.NavLayoutOption
 import com.example.sonicdialer.data.model.OngoingCallLayout
+import com.example.sonicdialer.data.model.PhysicalButtonDefaults
 import com.example.sonicdialer.data.model.RecordingQualityOption
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
@@ -73,6 +74,12 @@ class SonicPreferencesRepository(private val context: Context) {
     val VIBRATION_PATTERN = stringPreferencesKey("vibration_pattern")
     val HIGH_IMPORTANCE_NOTIF = booleanPreferencesKey("high_importance_notif")
     val RECORDING_QUALITY = stringPreferencesKey("recording_quality")
+    val CALL_RECORDING_ENABLED = booleanPreferencesKey("call_recording_enabled")
+    val AUTO_RECORD_ALL_CALLS = booleanPreferencesKey("auto_record_all_calls")
+    val PHYSICAL_BUTTONS_ENABLED = booleanPreferencesKey("physical_buttons_enabled")
+    val LONG_PRESS_DURATION_MS = intPreferencesKey("long_press_duration_ms")
+    val REJECT_SMS_TEMPLATE = stringPreferencesKey("reject_sms_template")
+    val PHYSICAL_BUTTON_MAPPINGS = stringPreferencesKey("physical_button_mappings")
     val CALL_WALLPAPER = stringPreferencesKey("call_wallpaper")
     val WAKE_SCREEN = booleanPreferencesKey("wake_screen")
     val CUSTOM_RINGTONE_URI = stringPreferencesKey("custom_ringtone_uri")
@@ -123,6 +130,13 @@ class SonicPreferencesRepository(private val context: Context) {
         vibrationPattern = enumOrDefault(prefs[Keys.VIBRATION_PATTERN], VibrationPatternOption.STANDARD),
         highImportanceCallNotifications = prefs[Keys.HIGH_IMPORTANCE_NOTIF] ?: true,
         recordingQuality = enumOrDefault(prefs[Keys.RECORDING_QUALITY], RecordingQualityOption.STANDARD_AAC),
+        callRecordingEnabled = prefs[Keys.CALL_RECORDING_ENABLED] ?: true,
+        autoRecordAllCalls = prefs[Keys.AUTO_RECORD_ALL_CALLS] ?: false,
+        physicalButtonsEnabled = prefs[Keys.PHYSICAL_BUTTONS_ENABLED] ?: true,
+        longPressDurationMs = (prefs[Keys.LONG_PRESS_DURATION_MS] ?: 650).coerceIn(350, 1200),
+        rejectWithSmsTemplate = prefs[Keys.REJECT_SMS_TEMPLATE]
+          ?: "In a call right now, I'll call you back soon.",
+        physicalButtonMappings = PhysicalButtonDefaults.decodeMappings(prefs[Keys.PHYSICAL_BUTTON_MAPPINGS]),
         callWallpaper = enumOrDefault(prefs[Keys.CALL_WALLPAPER], CallWallpaperOption.PURE_BLACK),
         wakeScreenForCalls = prefs[Keys.WAKE_SCREEN] ?: true,
         customRingtoneUri = prefs[Keys.CUSTOM_RINGTONE_URI] ?: "",
@@ -171,6 +185,13 @@ class SonicPreferencesRepository(private val context: Context) {
         vibrationPattern = enumOrDefault(prefs[Keys.VIBRATION_PATTERN], VibrationPatternOption.STANDARD),
         highImportanceCallNotifications = prefs[Keys.HIGH_IMPORTANCE_NOTIF] ?: true,
         recordingQuality = enumOrDefault(prefs[Keys.RECORDING_QUALITY], RecordingQualityOption.STANDARD_AAC),
+        callRecordingEnabled = prefs[Keys.CALL_RECORDING_ENABLED] ?: true,
+        autoRecordAllCalls = prefs[Keys.AUTO_RECORD_ALL_CALLS] ?: false,
+        physicalButtonsEnabled = prefs[Keys.PHYSICAL_BUTTONS_ENABLED] ?: true,
+        longPressDurationMs = (prefs[Keys.LONG_PRESS_DURATION_MS] ?: 650).coerceIn(350, 1200),
+        rejectWithSmsTemplate = prefs[Keys.REJECT_SMS_TEMPLATE]
+          ?: "In a call right now, I'll call you back soon.",
+        physicalButtonMappings = PhysicalButtonDefaults.decodeMappings(prefs[Keys.PHYSICAL_BUTTON_MAPPINGS]),
         callWallpaper = enumOrDefault(prefs[Keys.CALL_WALLPAPER], CallWallpaperOption.PURE_BLACK),
         wakeScreenForCalls = prefs[Keys.WAKE_SCREEN] ?: true,
         customRingtoneUri = prefs[Keys.CUSTOM_RINGTONE_URI] ?: "",
@@ -215,6 +236,12 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.VIBRATION_PATTERN] = next.vibrationPattern.name
       prefs[Keys.HIGH_IMPORTANCE_NOTIF] = next.highImportanceCallNotifications
       prefs[Keys.RECORDING_QUALITY] = next.recordingQuality.name
+      prefs[Keys.CALL_RECORDING_ENABLED] = next.callRecordingEnabled
+      prefs[Keys.AUTO_RECORD_ALL_CALLS] = next.autoRecordAllCalls
+      prefs[Keys.PHYSICAL_BUTTONS_ENABLED] = next.physicalButtonsEnabled
+      prefs[Keys.LONG_PRESS_DURATION_MS] = next.longPressDurationMs.coerceIn(350, 1200)
+      prefs[Keys.REJECT_SMS_TEMPLATE] = next.rejectWithSmsTemplate
+      prefs[Keys.PHYSICAL_BUTTON_MAPPINGS] = PhysicalButtonDefaults.encodeMappings(next.physicalButtonMappings)
       prefs[Keys.CALL_WALLPAPER] = next.callWallpaper.name
       prefs[Keys.WAKE_SCREEN] = next.wakeScreenForCalls
       prefs[Keys.CUSTOM_RINGTONE_URI] = next.customRingtoneUri

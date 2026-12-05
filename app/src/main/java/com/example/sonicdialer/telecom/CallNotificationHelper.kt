@@ -106,7 +106,6 @@ object CallNotificationHelper {
 
     val callUiIntent = Intent(context, InCallActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
         Intent.FLAG_ACTIVITY_SINGLE_TOP
     }
     val callPendingIntent = PendingIntent.getActivity(
@@ -160,7 +159,9 @@ object CallNotificationHelper {
       if (fullScreenIntentEnabled) {
         builder.setFullScreenIntent(callPendingIntent, true)
       }
-      return builder.build()
+      return builder.build().apply {
+        flags = flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR
+      }
     } else {
       val endIntent = PendingIntent.getBroadcast(
         context, 13,
@@ -199,7 +200,9 @@ object CallNotificationHelper {
       } else {
         builder.setUsesChronometer(false)
       }
-      return builder.build()
+      return builder.build().apply {
+        flags = flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR
+      }
     }
   }
 
@@ -349,6 +352,11 @@ object CallNotificationHelper {
       nm.cancel(notifId)
     }
     updateMissedCallGroupSummary(context, nm)
+  }
+
+  fun postCallNotificationFallback(context: Context, notification: Notification) {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    runCatching { nm.notify(NOTIF_ID_CALL, notification) }
   }
 
   fun cancelCallNotification(context: Context) {
