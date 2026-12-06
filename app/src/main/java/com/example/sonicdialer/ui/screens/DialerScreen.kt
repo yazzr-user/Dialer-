@@ -1,6 +1,7 @@
 package com.example.sonicdialer.ui.screens
 
 import android.provider.CallLog
+import android.telephony.PhoneNumberUtils as AndroidPhoneNumberUtils
 import android.text.format.DateUtils
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.CallMade
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
@@ -44,6 +48,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,10 +58,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalTextInputService
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,11 +79,13 @@ import com.example.sonicdialer.data.model.SimAccountInfo
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.T9MatchResult
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.theme.DialpadShapeStyle
 import com.example.sonicdialer.ui.components.AddEditContactDialog
 import com.example.sonicdialer.ui.components.ContactAvatar
 import com.example.sonicdialer.ui.components.SimSelectionDialog
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
+import java.util.Locale
 
 private data class DialKey(
   val digit: String,
@@ -108,6 +122,7 @@ fun DialerScreen(
 ) {
   val context = LocalContext.current
   val view = LocalView.current
+  val clipboardManager = LocalClipboardManager.current
   val sonic = LocalSonicColors.current
   val favorites = remember(contacts) { contacts.filter { it.isStarred } }
   val speedDialMap = remember(contactPreferences) {
@@ -116,6 +131,66 @@ fun DialerScreen(
 
   var simChooserForNumber by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
   var showAddContactDialog by remember { mutableStateOf(false) }
+
+  var numberFieldValue by remember {
+    mutableStateOf(TextFieldValue(dialedDigits, TextRange(dialedDigits.length)))
+  }
+
+  LaunchedEffect(dialedDigits) {
+    if (numberFieldValue.text != dialedDigits) {
+      val clamped = numberFieldValue.selection.start.coerceIn(0, dialedDigits.length)
+      val nextCursor = if (dialedDigits.length > numberFieldValue.text.length &&
+        dialedDigits.startsWith(numberFieldValue.text)
+      ) {
+        dialedDigits.length
+      } else {
+        clamped
+      }
+      numberFieldValue = TextFieldValue(dialedDigits, TextRange(nextCursor))
+    }
+  }
+
+  val insertAtCursor: (String) -> Unit = { token ->
+    val currentText = numberFieldValue.text
+    val start = numberFieldValue.selection.min.coerceIn(0, currentText.length)
+    val end = numberFieldValue.selection.max.coerceIn(0, currentText.length)
+    if (start == currentText.length && end == currentText.length) {
+      numberFieldValue = TextFieldValue(currentText + token, TextRange(currentText.length + token.length))
+      onAppendDigit(token)
+    } else {
+      val updated = currentText.substring(0, start) + token + currentText.substring(end)
+      val nextCursor = start + token.length
+      numberFieldValue = TextFieldValue(updated, TextRange(nextCursor))
+      onSelectNumber(updated)
+    }
+  }
+
+  val deleteAtCursor: () -> Unit = {
+    val currentText = numberFieldValue.text
+    val start = numberFieldValue.selection.min.coerceIn(0, currentText.length)
+    val end = numberFieldValue.selection.max.coerceIn(0, currentText.length)
+    when {
+      start != end -> {
+        val updated = currentText.removeRange(start, end)
+        numberFieldValue = TextFieldValue(updated, TextRange(start))
+        onSelectNumber(updated)
+      }
+      start == currentText.length && currentText.isNotEmpty() -> {
+        numberFieldValue = TextFieldValue(currentText.dropLast(1), TextRange(currentText.length - 1))
+        onDeleteDigit()
+      }
+      start > 0 -> {
+        val updated = currentText.removeRange(start - 1, start)
+        numberFieldValue = TextFieldValue(updated, TextRange(start - 1))
+        onSelectNumber(updated)
+      }
+    }
+  }
+
+  val clearAllDigits: () -> Unit = {
+    numberFieldValue = TextFieldValue("", TextRange.Zero)
+    onClearDigits()
+  }
 
   Column(
     modifier = modifier
@@ -322,61 +397,177 @@ fun DialerScreen(
       }
     }
 
-    // Dialed digits readout + SIM badge
+    // Dialed digits readout (supports tapping anywhere to position cursor for middle edits) + SIM badge
     Column(
       modifier = Modifier
         .fillMaxWidth()
         .widthIn(max = 520.dp)
-        .padding(top = 6.dp, bottom = 10.dp),
+        .padding(top = 4.dp, bottom = 8.dp),
       horizontalAlignment = Alignment.CenterHorizontally
     ) {
-      if (sims.size > 1) {
-        val activeSim = selectedSimSlot?.let { slot -> sims.firstOrNull { it.slotIndex == slot } }
-        Surface(
-          shape = RoundedCornerShape(50),
-          color = MaterialTheme.colorScheme.surfaceVariant,
-          modifier = Modifier
-            .clickable { onCycleSim() }
-            .testTag("sim_selector_pill")
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        if (sims.size > 1) {
+          val activeSim = selectedSimSlot?.let { slot -> sims.firstOrNull { it.slotIndex == slot } }
+          Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+              .clickable { onCycleSim() }
+              .testTag("sim_selector_pill")
           ) {
-            Icon(
-              imageVector = Icons.Default.SimCard,
-              contentDescription = "Select SIM",
-              tint = activeSim?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(15.dp)
-            )
-            Text(
-              text = activeSim?.displayName ?: "SIM: Auto (${settings.dualSimMode.label})",
-              style = MaterialTheme.typography.labelSmall
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.SimCard,
+                contentDescription = "Select SIM",
+                tint = activeSim?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+              )
+              Text(
+                text = activeSim?.displayName ?: "SIM: Auto (${settings.dualSimMode.label})",
+                style = MaterialTheme.typography.labelSmall
+              )
+            }
+          }
+        }
+      }
+
+      Spacer(Modifier.height(4.dp))
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        IconButton(
+          onClick = {
+            val clipText = clipboardManager.getText()?.text.orEmpty()
+              .filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+            if (clipText.isNotEmpty()) {
+              insertAtCursor(clipText)
+            }
+          },
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("paste_number_button")
+        ) {
+          Icon(
+            imageVector = Icons.Default.ContentPaste,
+            contentDescription = "Paste phone number",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+          )
+        }
+
+        Box(
+          modifier = Modifier.weight(1f),
+          contentAlignment = Alignment.Center
+        ) {
+          @Suppress("DEPRECATION")
+          CompositionLocalProvider(LocalTextInputService provides null) {
+            BasicTextField(
+              value = numberFieldValue,
+              onValueChange = { next ->
+                val filtered = next.text.filter {
+                  it.isDigit() || it == '+' || it == '*' || it == '#' || it == ',' || it == ';'
+                }
+                val safeStart = next.selection.start.coerceIn(0, filtered.length)
+                val safeEnd = next.selection.end.coerceIn(0, filtered.length)
+                numberFieldValue = TextFieldValue(filtered, TextRange(safeStart, safeEnd))
+                if (filtered != dialedDigits) {
+                  onSelectNumber(filtered)
+                }
+              },
+              singleLine = true,
+              cursorBrush = SolidColor(sonic.callGreen),
+              textStyle = MaterialTheme.typography.displayLarge.copy(
+                fontSize = if (dialedDigits.length > 12) 26.sp else 34.sp,
+                fontFamily = settings.numberFont.toFontFamily(),
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dialed_number_display"),
+              decorationBox = { innerTextField ->
+                Box(
+                  modifier = Modifier.fillMaxWidth(),
+                  contentAlignment = Alignment.Center
+                ) {
+                  if (numberFieldValue.text.isEmpty()) {
+                    Text(
+                      text = "Enter number",
+                      style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = settings.numberFont.toFontFamily(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        textAlign = TextAlign.Center
+                      )
+                    )
+                  }
+                  innerTextField()
+                }
+              }
             )
           }
         }
-        Spacer(Modifier.height(6.dp))
+
+        if (dialedDigits.isNotEmpty()) {
+          IconButton(
+            onClick = { clipboardManager.setText(AnnotatedString(dialedDigits)) },
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("copy_number_button")
+          ) {
+            Icon(
+              imageVector = Icons.Default.ContentCopy,
+              contentDescription = "Copy phone number",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp)
+            )
+          }
+        } else {
+          Spacer(Modifier.size(48.dp))
+        }
       }
 
-      Text(
-        text = dialedDigits.ifEmpty { " " },
-        style = MaterialTheme.typography.displayLarge.copy(
-          fontSize = if (dialedDigits.length > 12) 28.sp else 36.sp,
-          fontFamily = settings.numberFont.toFontFamily()
-        ),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("dialed_number_display")
-      )
+      val formattedPreview = remember(dialedDigits) {
+        if (dialedDigits.length >= 4 && !dialedDigits.contains('*') && !dialedDigits.contains('#')) {
+          runCatching {
+            AndroidPhoneNumberUtils.formatNumber(dialedDigits, Locale.getDefault().country)
+          }.getOrNull()?.takeIf { it != dialedDigits }
+        } else {
+          null
+        }
+      }
+      if (formattedPreview != null) {
+        Text(
+          text = formattedPreview,
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = settings.numberFont.toFontFamily(),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
     }
 
     // Numeric Keypad
     val keyHeight = settings.keypadButtonSize.heightDp.dp
     val gap = settings.keypadSpacing.gapDp.dp
+    val dialpadShape = when (sonic.themeConfig.dialpadShapeStyle) {
+      DialpadShapeStyle.CIRCLE -> CircleShape
+      DialpadShapeStyle.SQUIRCLE -> RoundedCornerShape(18.dp)
+      DialpadShapeStyle.PILL -> RoundedCornerShape(50)
+    }
+    val dialpadButtonBg = Color(sonic.themeConfig.dialpadButtonColorArgb)
+      .copy(alpha = sonic.themeConfig.cardAlpha)
+    val dialpadTextColor = Color(sonic.themeConfig.dialpadTextColorArgb)
 
     Column(
       modifier = Modifier
@@ -393,26 +584,26 @@ fun DialerScreen(
             val speedDigit = key.digit.toIntOrNull()?.takeIf { it in 2..9 }
             val hasSpeed = speedDigit != null && speedDialMap.containsKey(speedDigit)
             Surface(
-              shape = CircleShape,
-              color = MaterialTheme.colorScheme.surface,
+              shape = dialpadShape,
+              color = dialpadButtonBg,
               modifier = Modifier
                 .weight(1f)
                 .height(keyHeight)
-                .clip(CircleShape)
-                .border(1.dp, sonic.dividerSubtle.copy(alpha = 0.65f), CircleShape)
+                .clip(dialpadShape)
+                .border(1.dp, sonic.dividerSubtle.copy(alpha = 0.65f), dialpadShape)
                 .combinedClickable(
                   onClick = {
                     if (settings.hapticDialPad) {
                       view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     }
-                    onAppendDigit(key.digit)
+                    insertAtCursor(key.digit)
                   },
                   onLongClick = {
                     if (settings.hapticDialPad) {
                       view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
                     when (key.digit) {
-                      "0" -> onAppendDigit("+")
+                      "0" -> insertAtCursor("+")
                       "1" -> SystemTelephonyHelper.callVoicemail(context)
                       else -> if (speedDigit != null) onSpeedDial(speedDigit)
                     }
@@ -430,7 +621,7 @@ fun DialerScreen(
                   fontFamily = settings.numberFont.toFontFamily(),
                   fontSize = 26.sp,
                   fontWeight = FontWeight.Medium,
-                  color = MaterialTheme.colorScheme.onSurface
+                  color = dialpadTextColor
                 )
                 if (key.digit == "1") {
                   Icon(
@@ -527,8 +718,8 @@ fun DialerScreen(
                 .size(54.dp)
                 .clip(CircleShape)
                 .combinedClickable(
-                  onClick = onDeleteDigit,
-                  onLongClick = onClearDigits
+                  onClick = deleteAtCursor,
+                  onLongClick = clearAllDigits
                 )
                 .testTag("backspace_button"),
               contentAlignment = Alignment.Center

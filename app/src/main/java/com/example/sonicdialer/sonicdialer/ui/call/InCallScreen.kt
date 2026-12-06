@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +89,7 @@ fun InCallScreen(
   settings: SonicSettings,
   availableSims: List<SimAccountInfo> = emptyList(),
   forceFullScreen: Boolean = false,
+  isProximityNear: Boolean = false,
   onPresentationChanged: (Boolean) -> Unit = {},
   onAnswer: () -> Unit,
   onDecline: (String?) -> Unit,
@@ -102,6 +104,7 @@ fun InCallScreen(
   onMergeCalls: () -> Unit,
   onAddCall: () -> Unit,
   onToggleRecord: () -> Unit,
+  onTogglePauseResumeRecord: () -> Unit = {},
   onPlayDtmf: (Char) -> Unit,
   onStopDtmf: () -> Unit,
   onReturnToGame: () -> Unit,
@@ -111,6 +114,7 @@ fun InCallScreen(
 ) {
   val primary = session.primaryCall ?: return
   val sonic = LocalSonicColors.current
+  val themeCfg = sonic.themeConfig
   val isRinging = primary.state == Call.STATE_RINGING
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
   var isExpanded by remember(
@@ -152,12 +156,10 @@ fun InCallScreen(
   }
 
   val backgroundModifier = if (!isExpanded) {
-    // Translucent top overlay card: keeps the user's running game/app visible underneath
     Modifier
       .fillMaxSize()
       .then(
         if (settings.preventBackgroundDismiss) {
-          // Consume stray background touches safely without dismissing or navigating into main dialer!
           Modifier.clickable(
             indication = null,
             interactionSource = remember { MutableInteractionSource() },
@@ -166,87 +168,118 @@ fun InCallScreen(
         } else Modifier
       )
   } else {
-    val bgBrush = when (settings.callWallpaper) {
-      CallWallpaperOption.PURE_BLACK -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
-      CallWallpaperOption.MINIMAL_CHARCOAL -> Brush.verticalGradient(listOf(Color(0xFF0E1013), Color.Black))
-      CallWallpaperOption.SUBTLE_EMERALD_GLOW -> Brush.verticalGradient(
-        listOf(Color(settings.callButtonColorArgb).copy(alpha = 0.14f), Color.Black)
+    val bgBrush = when {
+      themeCfg.gradientEnabled -> Brush.verticalGradient(
+        listOf(Color(themeCfg.gradientStartArgb), Color(themeCfg.gradientEndArgb))
       )
-      CallWallpaperOption.CONTACT_PHOTO_DIM -> Brush.verticalGradient(listOf(Color(0xFF14161A), Color.Black))
+      settings.callWallpaper == CallWallpaperOption.PURE_BLACK ->
+        Brush.verticalGradient(listOf(Color(themeCfg.backgroundColorArgb), Color(themeCfg.backgroundColorArgb)))
+      settings.callWallpaper == CallWallpaperOption.MINIMAL_CHARCOAL ->
+        Brush.verticalGradient(listOf(Color(0xFF0E1013), Color.Black))
+      settings.callWallpaper == CallWallpaperOption.SUBTLE_EMERALD_GLOW ->
+        Brush.verticalGradient(listOf(sonic.callGreen.copy(alpha = 0.16f), Color.Black))
+      else -> Brush.verticalGradient(listOf(Color(0xFF14161A), Color.Black))
     }
     Modifier
       .fillMaxSize()
       .background(bgBrush)
   }
 
-  Box(
-    modifier = modifier
-      .then(backgroundModifier)
-      .safeDrawingPadding()
-      .padding(horizontal = 14.dp, vertical = 10.dp)
-  ) {
-    if (!isExpanded) {
-      // Compact Game-Friendly Floating Call Card (Top-aligned, non-intrusive)
-      CompactGameCallCard(
-        primary = primary,
-        session = session,
-        recordingState = recordingState,
-        settings = settings,
-        onAnswer = onAnswer,
-        onDecline = { onDecline(null) },
-        onOpenSmsReply = { showQuickSmsDialog = true },
-        onSilence = onSilence,
-        onEndCall = onEndCall,
-        onToggleMute = onToggleMute,
-        onToggleSpeaker = onToggleSpeaker,
-        onToggleRecord = onToggleRecord,
-        onExpand = {
-          isExpanded = true
-          onUiExpandedChanged?.invoke(true)
-        },
-        onReturnToGame = onReturnToGame,
+  Box(modifier = modifier.fillMaxSize()) {
+    Box(
+      modifier = Modifier
+        .then(backgroundModifier)
+        .safeDrawingPadding()
+        .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+      if (!isExpanded) {
+        CompactGameCallCard(
+          primary = primary,
+          session = session,
+          recordingState = recordingState,
+          settings = settings,
+          onAnswer = onAnswer,
+          onDecline = { onDecline(null) },
+          onOpenSmsReply = { showQuickSmsDialog = true },
+          onSilence = onSilence,
+          onEndCall = onEndCall,
+          onToggleMute = onToggleMute,
+          onToggleSpeaker = onToggleSpeaker,
+          onToggleRecord = onToggleRecord,
+          onTogglePauseResumeRecord = onTogglePauseResumeRecord,
+          onExpand = {
+            isExpanded = true
+            onUiExpandedChanged?.invoke(true)
+          },
+          onReturnToGame = onReturnToGame,
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .widthIn(max = 520.dp)
+        )
+      } else {
+        FullScreenCallLayout(
+          primary = primary,
+          secondary = session.secondaryCall,
+          session = session,
+          recordingState = recordingState,
+          settings = settings,
+          availableSims = availableSims,
+          forceFullScreen = forceFullScreen,
+          showDtmf = showDtmf,
+          onToggleDtmf = {
+            val next = !showDtmf
+            showDtmf = next
+            onToggleDialpad?.invoke(next)
+          },
+          onCollapseToCompact = {
+            isExpanded = false
+            onUiExpandedChanged?.invoke(false)
+          },
+          onReturnToGame = onReturnToGame,
+          onAnswer = onAnswer,
+          onDecline = { onDecline(null) },
+          onOpenSmsReply = { showQuickSmsDialog = true },
+          onSilence = onSilence,
+          onEndCall = onEndCall,
+          onSelectPhoneAccount = onSelectPhoneAccount,
+          onToggleMute = onToggleMute,
+          onToggleSpeaker = onToggleSpeaker,
+          onSelectBluetooth = onSelectBluetooth,
+          onToggleHold = onToggleHold,
+          onSwapCalls = onSwapCalls,
+          onMergeCalls = onMergeCalls,
+          onAddCall = onAddCall,
+          onToggleRecord = onToggleRecord,
+          onTogglePauseResumeRecord = onTogglePauseResumeRecord,
+          onPlayDtmf = onPlayDtmf,
+          onStopDtmf = onStopDtmf
+        )
+      }
+    }
+
+    // Proximity sensor blackout accidental-touch shield when phone is held near the ear
+    if (isProximityNear && !isRinging) {
+      Box(
         modifier = Modifier
-          .align(Alignment.TopCenter)
-          .widthIn(max = 520.dp)
-      )
-    } else {
-      // Full-Screen Super AMOLED Call UI
-      FullScreenCallLayout(
-        primary = primary,
-        secondary = session.secondaryCall,
-        session = session,
-        recordingState = recordingState,
-        settings = settings,
-        availableSims = availableSims,
-        forceFullScreen = forceFullScreen,
-        showDtmf = showDtmf,
-        onToggleDtmf = {
-          val next = !showDtmf
-          showDtmf = next
-          onToggleDialpad?.invoke(next)
-        },
-        onCollapseToCompact = {
-          isExpanded = false
-          onUiExpandedChanged?.invoke(false)
-        },
-        onReturnToGame = onReturnToGame,
-        onAnswer = onAnswer,
-        onDecline = { onDecline(null) },
-        onOpenSmsReply = { showQuickSmsDialog = true },
-        onSilence = onSilence,
-        onEndCall = onEndCall,
-        onSelectPhoneAccount = onSelectPhoneAccount,
-        onToggleMute = onToggleMute,
-        onToggleSpeaker = onToggleSpeaker,
-        onSelectBluetooth = onSelectBluetooth,
-        onToggleHold = onToggleHold,
-        onSwapCalls = onSwapCalls,
-        onMergeCalls = onMergeCalls,
-        onAddCall = onAddCall,
-        onToggleRecord = onToggleRecord,
-        onPlayDtmf = onPlayDtmf,
-        onStopDtmf = onStopDtmf
-      )
+          .fillMaxSize()
+          .background(Color.Black)
+          .pointerInput(Unit) {
+            awaitPointerEventScope {
+              while (true) {
+                val event = awaitPointerEvent()
+                event.changes.forEach { it.consume() }
+              }
+            }
+          }
+          .testTag("proximity_blackout_shield"),
+        contentAlignment = Alignment.Center
+      ) {
+        Text(
+          text = "Proximity lock active • Screen off near ear",
+          style = MaterialTheme.typography.labelSmall,
+          color = Color(0xFF44484E)
+        )
+      }
     }
   }
 
@@ -300,19 +333,22 @@ private fun CompactGameCallCard(
   onToggleMute: () -> Unit,
   onToggleSpeaker: () -> Unit,
   onToggleRecord: () -> Unit,
+  onTogglePauseResumeRecord: () -> Unit,
   onExpand: () -> Unit,
   onReturnToGame: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val sonic = LocalSonicColors.current
+  val themeCfg = sonic.themeConfig
   val isRinging = primary.state == Call.STATE_RINGING
+  val cardCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(14, 32).dp
 
   Surface(
-    shape = RoundedCornerShape(24.dp),
-    color = Color(0xF00B0C0E),
+    shape = RoundedCornerShape(cardCorner),
+    color = Color(themeCfg.dynamicIslandBgArgb).copy(alpha = themeCfg.dynamicIslandAlpha.coerceIn(0.6f, 1.0f)),
     modifier = modifier
       .fillMaxWidth()
-      .border(1.dp, Color(0xFF282C34), RoundedCornerShape(24.dp))
+      .border(1.dp, Color(themeCfg.dynamicIslandAccentArgb).copy(alpha = 0.5f), RoundedCornerShape(cardCorner))
       .testTag("compact_game_call_card")
   ) {
     Column(
@@ -382,7 +418,6 @@ private fun CompactGameCallCard(
           onDecline = onDecline
         )
       } else {
-        // Ongoing / Outgoing compact controls while keeping game intact
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -412,6 +447,15 @@ private fun CompactGameCallCard(
             enabled = settings.callRecordingEnabled || recordingState.isRecording,
             onClick = onToggleRecord
           )
+          if (recordingState.isRecording) {
+            CompactRoundIcon(
+              icon = if (recordingState.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+              label = if (recordingState.isPaused) "Resume Rec" else "Pause Rec",
+              active = recordingState.isPaused,
+              activeTint = sonic.warningAmber,
+              onClick = onTogglePauseResumeRecord
+            )
+          }
           CompactRoundIcon(
             icon = Icons.Default.CallEnd,
             label = "End",
@@ -458,12 +502,14 @@ private fun FullScreenCallLayout(
   onMergeCalls: () -> Unit,
   onAddCall: () -> Unit,
   onToggleRecord: () -> Unit,
+  onTogglePauseResumeRecord: () -> Unit,
   onPlayDtmf: (Char) -> Unit,
   onStopDtmf: () -> Unit
 ) {
   val sonic = LocalSonicColors.current
   val isRinging = primary.state == Call.STATE_RINGING
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
+  val primaryTextColor = if (sonic.themeConfig.isDark) Color.White else MaterialTheme.colorScheme.onBackground
 
   Column(
     modifier = Modifier
@@ -478,7 +524,7 @@ private fun FullScreenCallLayout(
     ) {
       if (!forceFullScreen) {
         IconButton(onClick = onCollapseToCompact) {
-          Icon(Icons.Default.ExpandLess, contentDescription = "Compact mode", tint = Color.White)
+          Icon(Icons.Default.ExpandLess, contentDescription = "Compact mode", tint = primaryTextColor)
         }
       } else {
         Spacer(Modifier.size(48.dp))
@@ -518,7 +564,7 @@ private fun FullScreenCallLayout(
     Text(
       text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
       style = MaterialTheme.typography.headlineMedium,
-      color = Color.White,
+      color = primaryTextColor,
       fontFamily = settings.contactFont.toFontFamily()
     )
     if (!primary.identity.displayName.isNullOrBlank()) {
@@ -568,15 +614,51 @@ private fun FullScreenCallLayout(
       }
     }
 
-    recordingState.statusMessage?.let { msg ->
+    if (recordingState.isRecording && settings.recordingConsentBanner) {
       Spacer(Modifier.height(8.dp))
-      Text(
-        text = if (recordingState.isRecording) {
-          "Recording (${PhoneNumberUtils.formatDuration(recordingState.elapsedSeconds)}) • $msg"
-        } else msg,
-        style = MaterialTheme.typography.labelSmall,
-        color = if (recordingState.isRecording) sonic.declineRed else Color(0xFF9AA0A6)
-      )
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = sonic.declineRed.copy(alpha = 0.14f),
+        modifier = Modifier
+          .fillMaxWidth()
+          .border(1.dp, sonic.declineRed.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = if (recordingState.isPaused) {
+                "Paused (${PhoneNumberUtils.formatDuration(recordingState.elapsedSeconds)})"
+              } else {
+                "Recording (${PhoneNumberUtils.formatDuration(recordingState.elapsedSeconds)})"
+              },
+              style = MaterialTheme.typography.labelLarge,
+              color = sonic.declineRed
+            )
+            recordingState.statusMessage?.let { msg ->
+              Text(msg, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA0A6))
+            }
+          }
+          TextButton(
+            onClick = onTogglePauseResumeRecord,
+            modifier = Modifier.testTag("incall_pause_resume_recording_btn")
+          ) {
+            Text(if (recordingState.isPaused) "Resume" else "Pause", color = Color.White)
+          }
+        }
+      }
+    } else {
+      recordingState.statusMessage?.let { msg ->
+        Spacer(Modifier.height(8.dp))
+        Text(
+          text = msg,
+          style = MaterialTheme.typography.labelSmall,
+          color = Color(0xFF9AA0A6)
+        )
+      }
     }
 
     Spacer(Modifier.weight(1f))
@@ -592,7 +674,7 @@ private fun FullScreenCallLayout(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
       ) {
-        Text("Select SIM Card", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Text("Select SIM Card", style = MaterialTheme.typography.titleMedium, color = primaryTextColor)
         availableSims.forEach { sim ->
           val handle = sim.phoneAccountHandle ?: return@forEach
           Surface(
@@ -640,14 +722,14 @@ private fun FullScreenCallLayout(
         horizontalArrangement = Arrangement.SpaceEvenly
       ) {
         TextButton(onClick = onSilence) {
-          Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null, tint = Color.White)
+          Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null, tint = primaryTextColor)
           Spacer(Modifier.width(6.dp))
-          Text(if (session.isRingerSilenced) "Silenced" else "Silence", color = Color.White)
+          Text(if (session.isRingerSilenced) "Silenced" else "Silence", color = primaryTextColor)
         }
         TextButton(onClick = onOpenSmsReply) {
-          Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, tint = Color.White)
+          Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, tint = primaryTextColor)
           Spacer(Modifier.width(6.dp))
-          Text("Reply SMS", color = Color.White)
+          Text("Reply SMS", color = primaryTextColor)
         }
       }
       IncomingProtectedControls(
@@ -745,6 +827,14 @@ private fun FullScreenCallLayout(
             active = false,
             onClick = onAddCall
           )
+          if (recordingState.isRecording) {
+            CallGridButton(
+              icon = if (recordingState.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+              label = if (recordingState.isPaused) "Resume Rec" else "Pause Rec",
+              active = recordingState.isPaused,
+              onClick = onTogglePauseResumeRecord
+            )
+          }
           if (session.calls.size >= 2) {
             CallGridButton(
               icon = Icons.AutoMirrored.Filled.CallSplit,

@@ -51,7 +51,7 @@ class ExampleRobolectricTest {
   @Test
   fun appName_matchesSonicDialer() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    assertEquals("Sonic Dialer", context.getString(R.string.app_name))
+    assertEquals("Sonic AI Dialer", context.getString(R.string.app_name))
   }
 
   @Test
@@ -256,5 +256,86 @@ class ExampleRobolectricTest {
     )
     val shadowNm = org.robolectric.Shadows.shadowOf(nm)
     assertTrue(shadowNm.allNotifications.size >= 2)
+  }
+
+  @Test
+  fun themeJsonSerializer_andRemoteManifest_validateSchemaAndRejectInvalidPayloads() {
+    val custom = com.example.sonicdialer.theme.SonicThemePresets.PURPLE_NEON.copy(
+      id = "neon_custom",
+      name = "Neon Studio",
+      isBuiltIn = false,
+      cornerRadiusDp = 22
+    )
+    val json = com.example.sonicdialer.theme.ThemeJsonSerializer.toJson(custom)
+    val parsed = com.example.sonicdialer.theme.ThemeJsonSerializer.fromJson(json)
+    assertTrue(parsed.isSuccess)
+    assertEquals("Neon Studio", parsed.getOrThrow().name)
+    assertEquals(22, parsed.getOrThrow().cornerRadiusDp)
+
+    assertTrue(com.example.sonicdialer.theme.ThemeJsonSerializer.fromJson("""{"schemaVersion":99,"name":"Future"}""").isFailure)
+
+    val manifest = """
+      {
+        "themes": [
+          {
+            "version": 3,
+            "author": "SonicLab",
+            "description": "Deep ocean theme",
+            "config": {
+              "schemaVersion": 1,
+              "id": "ocean_deep",
+              "name": "Ocean Deep",
+              "primaryColor": "#29B6F6",
+              "backgroundColor": "#000000"
+            }
+          }
+        ]
+      }
+    """.trimIndent()
+    val items = com.example.sonicdialer.theme.RemoteThemeRepository.parseManifestJson(manifest)
+    assertEquals(1, items.size)
+    assertEquals("Ocean Deep", items.first().name)
+    assertEquals(3, items.first().version)
+    assertEquals("SonicLab", items.first().author)
+  }
+
+  @Test
+  fun aiProviderAdapter_isolatesKeysHeadersAndEndpoints() {
+    val geminiSpec = com.example.sonicdialer.ai.AiProviderAdapter.buildRequestSpec(
+      provider = com.example.sonicdialer.data.model.AiProviderOption.GEMINI,
+      baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+      model = "gemini-2.5-flash",
+      apiKey = "gem-secret-123",
+      systemPrompt = "sys",
+      userPrompt = "hello"
+    )
+    assertTrue(geminiSpec.endpointUrl.endsWith("/models/gemini-2.5-flash:generateContent"))
+    assertEquals("gem-secret-123", geminiSpec.headers["x-goog-api-key"])
+    assertNull(geminiSpec.headers["Authorization"])
+
+    val openRouterSpec = com.example.sonicdialer.ai.AiProviderAdapter.buildRequestSpec(
+      provider = com.example.sonicdialer.data.model.AiProviderOption.OPENROUTER,
+      baseUrl = "https://openrouter.ai/api/v1",
+      model = "openai/gpt-4o-mini",
+      apiKey = "or-secret-456",
+      systemPrompt = "sys",
+      userPrompt = "hello"
+    )
+    assertTrue(openRouterSpec.endpointUrl.endsWith("/chat/completions"))
+    assertEquals("Bearer or-secret-456", openRouterSpec.headers["Authorization"])
+    assertNull(openRouterSpec.headers["x-goog-api-key"])
+    assertEquals("Sonic AI Dialer", openRouterSpec.headers["X-Title"])
+
+    val geminiReply = com.example.sonicdialer.ai.AiProviderAdapter.parseResponseText(
+      com.example.sonicdialer.data.model.AiProviderOption.GEMINI,
+      """{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}"""
+    )
+    assertEquals("OK", geminiReply)
+
+    val openAiReply = com.example.sonicdialer.ai.AiProviderAdapter.parseResponseText(
+      com.example.sonicdialer.data.model.AiProviderOption.OPENAI_COMPATIBLE,
+      """{"choices":[{"message":{"content":"Ready"}}]}"""
+    )
+    assertEquals("Ready", openAiReply)
   }
 }

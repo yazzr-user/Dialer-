@@ -17,13 +17,18 @@ class MainActivity : ComponentActivity() {
 
   private val dialerViewModel: DialerViewModel by viewModels()
   private val physicalButtonController = PhysicalButtonController()
+  private var skipSplashOnStart: Boolean = false
+  private var openedForAddCall: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     handleIncomingIntent(intent)
     setContent {
-      SonicDialerApp(viewModel = dialerViewModel)
+      SonicDialerApp(
+        viewModel = dialerViewModel,
+        skipSplash = skipSplashOnStart
+      )
     }
   }
 
@@ -68,7 +73,12 @@ class MainActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     dialerViewModel.refreshSystemData()
-    (application as? SonicDialerApplication)?.container?.callManager?.reconcileActiveCalls()
+    val callManager = (application as? SonicDialerApplication)?.container?.callManager
+    callManager?.reconcileActiveCalls()
+    if (!openedForAddCall && callManager?.shouldAutoOpenCallUiOnLauncherReopen() == true) {
+      callManager.openInCallScreen()
+    }
+    openedForAddCall = false
   }
 
   override fun onStop() {
@@ -83,17 +93,21 @@ class MainActivity : ComponentActivity() {
 
   private fun handleIncomingIntent(intent: Intent?) {
     if (intent == null) return
+    openedForAddCall = intent.getBooleanExtra(EXTRA_ADD_CALL_MODE, false)
     when (intent.action) {
       Intent.ACTION_DIAL, Intent.ACTION_VIEW -> {
+        skipSplashOnStart = true
         val data = intent.data
         if (data != null && data.scheme == "tel") {
           val number = data.schemeSpecificPart.orEmpty()
           if (number.isNotBlank()) {
             dialerViewModel.setDialedNumber(number)
+            dialerViewModel.navigateToRoute("dialer")
           }
         }
       }
       CallNotificationHelper.ACTION_OPEN_CALL_DETAILS -> {
+        skipSplashOnStart = true
         val notifId = intent.getIntExtra(CallNotificationHelper.EXTRA_NOTIF_ID, -1)
         if (notifId > 0) {
           CallNotificationHelper.cancelMissedCallNotification(this, notifId)
@@ -101,10 +115,18 @@ class MainActivity : ComponentActivity() {
         val number = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_NUMBER)
         dialerViewModel.openCallDetails(number)
       }
+      else -> {
+        if (openedForAddCall) {
+          skipSplashOnStart = true
+          dialerViewModel.navigateToRoute("dialer")
+        }
+      }
     }
   }
 
   companion object {
+    const val EXTRA_ADD_CALL_MODE = "extra_add_call_mode"
+
     @Volatile
     var isForeground: Boolean = false
       private set

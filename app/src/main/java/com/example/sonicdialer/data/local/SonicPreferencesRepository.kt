@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.sonicdialer.data.model.AiLanguageOption
+import com.example.sonicdialer.data.model.AiProviderOption
 import com.example.sonicdialer.data.model.AnimationSpeedOption
 import com.example.sonicdialer.data.model.AnswerGestureMode
 import com.example.sonicdialer.data.model.AvatarShapeOption
@@ -51,6 +53,7 @@ class SonicPreferencesRepository(private val context: Context) {
     val INCOMING_LAYOUT = stringPreferencesKey("incoming_layout")
     val ONGOING_LAYOUT = stringPreferencesKey("ongoing_layout")
     val FLOATING_PILL = booleanPreferencesKey("floating_pill_enabled")
+    val DYNAMIC_ISLAND_COMPACT_DEFAULT = booleanPreferencesKey("dynamic_island_compact_default")
     val AVATAR_SHAPE = stringPreferencesKey("avatar_shape")
     val NAV_LAYOUT = stringPreferencesKey("nav_layout")
     val ICON_STYLE = stringPreferencesKey("icon_style")
@@ -62,6 +65,7 @@ class SonicPreferencesRepository(private val context: Context) {
     val LOCK_IN_GAME = booleanPreferencesKey("lock_in_game")
     val LOW_RAM_MODE = booleanPreferencesKey("low_ram_mode")
     val FLIP_TO_SILENCE = booleanPreferencesKey("flip_to_silence")
+    val SILENCE_RINGER_SCREEN_OFF = booleanPreferencesKey("silence_ringer_screen_off")
     val SMART_SCREENING = booleanPreferencesKey("smart_screening")
     val EXTERNAL_LOOKUP = booleanPreferencesKey("external_lookup")
     val EXTERNAL_URL_TEMPLATE = stringPreferencesKey("external_url_template")
@@ -76,6 +80,7 @@ class SonicPreferencesRepository(private val context: Context) {
     val RECORDING_QUALITY = stringPreferencesKey("recording_quality")
     val CALL_RECORDING_ENABLED = booleanPreferencesKey("call_recording_enabled")
     val AUTO_RECORD_ALL_CALLS = booleanPreferencesKey("auto_record_all_calls")
+    val RECORDING_CONSENT_BANNER = booleanPreferencesKey("recording_consent_banner")
     val PHYSICAL_BUTTONS_ENABLED = booleanPreferencesKey("physical_buttons_enabled")
     val LONG_PRESS_DURATION_MS = intPreferencesKey("long_press_duration_ms")
     val REJECT_SMS_TEMPLATE = stringPreferencesKey("reject_sms_template")
@@ -87,119 +92,33 @@ class SonicPreferencesRepository(private val context: Context) {
     val GROUP_RINGTONE_URI = stringPreferencesKey("group_ringtone_uri")
     val GROUP_RINGTONE_TITLE = stringPreferencesKey("group_ringtone_title")
     val HAPTIC_DIALPAD = booleanPreferencesKey("haptic_dialpad")
+    val SAVED_PLAYBACK_ID = longPreferencesKey("saved_playback_id")
+    val SAVED_PLAYBACK_POS_MS = intPreferencesKey("saved_playback_pos_ms")
+    val SAVED_PLAYBACK_SPEED = floatPreferencesKey("saved_playback_speed")
+    val AI_ENABLED = booleanPreferencesKey("ai_enabled")
+    val AI_OFFLINE_FALLBACK = booleanPreferencesKey("ai_offline_fallback")
+    val AI_PROVIDER = stringPreferencesKey("ai_provider")
+    val AI_BASE_URL = stringPreferencesKey("ai_base_url")
+    val AI_MODEL = stringPreferencesKey("ai_model")
+    val AI_TEMPERATURE = floatPreferencesKey("ai_temperature")
+    val AI_MAX_TOKENS = intPreferencesKey("ai_max_tokens")
+    val AI_DAILY_REQUESTS = intPreferencesKey("ai_daily_requests")
+    val AI_DAILY_DATE = stringPreferencesKey("ai_daily_date")
+    val AI_TOTAL_TOKENS = longPreferencesKey("ai_total_tokens")
+    val AI_DAILY_LIMIT = intPreferencesKey("ai_daily_limit")
+    val AI_LANGUAGE = stringPreferencesKey("ai_language")
+    val REMOTE_THEME_CATALOGUE_URL = stringPreferencesKey("remote_theme_catalogue_url")
   }
 
   val settingsFlow: Flow<SonicSettings> = context.sonicDataStore.data
     .catch { e ->
       if (e is IOException) emit(androidx.datastore.preferences.core.emptyPreferences()) else throw e
     }
-    .map { prefs ->
-      SonicSettings(
-        themeMode = enumOrDefault(prefs[Keys.THEME_MODE], SonicThemeMode.SUPER_AMOLED),
-        accentColorArgb = prefs[Keys.ACCENT_COLOR] ?: 0xFF00C853L,
-        callButtonColorArgb = prefs[Keys.CALL_BTN_COLOR] ?: 0xFF00C853L,
-        declineButtonColorArgb = prefs[Keys.DECLINE_BTN_COLOR] ?: 0xFFD32F2FL,
-        keypadButtonSize = enumOrDefault(prefs[Keys.KEYPAD_SIZE], KeypadButtonSize.STANDARD),
-        keypadSpacing = enumOrDefault(prefs[Keys.KEYPAD_SPACING], KeypadSpacing.BALANCED),
-        numberFont = enumOrDefault(prefs[Keys.NUMBER_FONT], FontChoice.SPACE_GROTESK),
-        contactFont = enumOrDefault(prefs[Keys.CONTACT_FONT], FontChoice.PLUS_JAKARTA),
-        callDisplayMode = enumOrDefault(prefs[Keys.CALL_DISPLAY_MODE], CallDisplayMode.FULL_SCREEN),
-        incomingCallLayout = enumOrDefault(prefs[Keys.INCOMING_LAYOUT], IncomingCallLayout.FULL_SCREEN),
-        ongoingCallLayout = enumOrDefault(prefs[Keys.ONGOING_LAYOUT], OngoingCallLayout.EXPANDED_CARD),
-        floatingCallPillEnabled = prefs[Keys.FLOATING_PILL] ?: true,
-        avatarShape = enumOrDefault(prefs[Keys.AVATAR_SHAPE], AvatarShapeOption.CIRCLE),
-        navLayout = enumOrDefault(prefs[Keys.NAV_LAYOUT], NavLayoutOption.BOTTOM_BAR),
-        iconStyle = enumOrDefault(prefs[Keys.ICON_STYLE], IconStyleOption.ROUNDED_MINIMAL),
-        animationSpeed = enumOrDefault(prefs[Keys.ANIMATION_SPEED], AnimationSpeedOption.SNAPPY),
-        answerGestureMode = enumOrDefault(prefs[Keys.ANSWER_GESTURE], AnswerGestureMode.SWIPE),
-        declineGestureMode = enumOrDefault(prefs[Keys.DECLINE_GESTURE], DeclineGestureMode.SWIPE),
-        gestureSensitivity = prefs[Keys.GESTURE_SENSITIVITY] ?: 0.72f,
-        preventBackgroundDismiss = prefs[Keys.PREVENT_BG_DISMISS] ?: true,
-        lockControlsInGame = prefs[Keys.LOCK_IN_GAME] ?: true,
-        lowRamMode = prefs[Keys.LOW_RAM_MODE] ?: false,
-        flipToSilence = prefs[Keys.FLIP_TO_SILENCE] ?: true,
-        smartCallScreening = prefs[Keys.SMART_SCREENING] ?: false,
-        externalLookupEnabled = prefs[Keys.EXTERNAL_LOOKUP] ?: true,
-        externalLookupUrlTemplate = prefs[Keys.EXTERNAL_URL_TEMPLATE] ?: "",
-        dualSimMode = enumOrDefault(prefs[Keys.DUAL_SIM_MODE], DualSimMode.ASK_EVERY_TIME),
-        sim1Label = prefs[Keys.SIM1_LABEL] ?: "SIM 1",
-        sim2Label = prefs[Keys.SIM2_LABEL] ?: "SIM 2",
-        sim1ColorArgb = prefs[Keys.SIM1_COLOR] ?: 0xFF00C853L,
-        sim2ColorArgb = prefs[Keys.SIM2_COLOR] ?: 0xFF42A5F5L,
-        lastUsedSimSlot = prefs[Keys.LAST_USED_SIM] ?: 0,
-        vibrationPattern = enumOrDefault(prefs[Keys.VIBRATION_PATTERN], VibrationPatternOption.STANDARD),
-        highImportanceCallNotifications = prefs[Keys.HIGH_IMPORTANCE_NOTIF] ?: true,
-        recordingQuality = enumOrDefault(prefs[Keys.RECORDING_QUALITY], RecordingQualityOption.STANDARD_AAC),
-        callRecordingEnabled = prefs[Keys.CALL_RECORDING_ENABLED] ?: true,
-        autoRecordAllCalls = prefs[Keys.AUTO_RECORD_ALL_CALLS] ?: false,
-        physicalButtonsEnabled = prefs[Keys.PHYSICAL_BUTTONS_ENABLED] ?: true,
-        longPressDurationMs = (prefs[Keys.LONG_PRESS_DURATION_MS] ?: 650).coerceIn(350, 1200),
-        rejectWithSmsTemplate = prefs[Keys.REJECT_SMS_TEMPLATE]
-          ?: "In a call right now, I'll call you back soon.",
-        physicalButtonMappings = PhysicalButtonDefaults.decodeMappings(prefs[Keys.PHYSICAL_BUTTON_MAPPINGS]),
-        callWallpaper = enumOrDefault(prefs[Keys.CALL_WALLPAPER], CallWallpaperOption.PURE_BLACK),
-        wakeScreenForCalls = prefs[Keys.WAKE_SCREEN] ?: true,
-        customRingtoneUri = prefs[Keys.CUSTOM_RINGTONE_URI] ?: "",
-        customRingtoneTitle = prefs[Keys.CUSTOM_RINGTONE_TITLE] ?: "System Default",
-        groupRingtoneUri = prefs[Keys.GROUP_RINGTONE_URI] ?: "",
-        groupRingtoneTitle = prefs[Keys.GROUP_RINGTONE_TITLE] ?: "Same as Default",
-        hapticDialPad = prefs[Keys.HAPTIC_DIALPAD] ?: true
-      )
-    }
+    .map { prefs -> readFromPreferences(prefs) }
 
   suspend fun update(transform: (SonicSettings) -> SonicSettings) {
     context.sonicDataStore.edit { prefs ->
-      val current = SonicSettings(
-        themeMode = enumOrDefault(prefs[Keys.THEME_MODE], SonicThemeMode.SUPER_AMOLED),
-        accentColorArgb = prefs[Keys.ACCENT_COLOR] ?: 0xFF00C853L,
-        callButtonColorArgb = prefs[Keys.CALL_BTN_COLOR] ?: 0xFF00C853L,
-        declineButtonColorArgb = prefs[Keys.DECLINE_BTN_COLOR] ?: 0xFFD32F2FL,
-        keypadButtonSize = enumOrDefault(prefs[Keys.KEYPAD_SIZE], KeypadButtonSize.STANDARD),
-        keypadSpacing = enumOrDefault(prefs[Keys.KEYPAD_SPACING], KeypadSpacing.BALANCED),
-        numberFont = enumOrDefault(prefs[Keys.NUMBER_FONT], FontChoice.SPACE_GROTESK),
-        contactFont = enumOrDefault(prefs[Keys.CONTACT_FONT], FontChoice.PLUS_JAKARTA),
-        callDisplayMode = enumOrDefault(prefs[Keys.CALL_DISPLAY_MODE], CallDisplayMode.FULL_SCREEN),
-        incomingCallLayout = enumOrDefault(prefs[Keys.INCOMING_LAYOUT], IncomingCallLayout.FULL_SCREEN),
-        ongoingCallLayout = enumOrDefault(prefs[Keys.ONGOING_LAYOUT], OngoingCallLayout.EXPANDED_CARD),
-        floatingCallPillEnabled = prefs[Keys.FLOATING_PILL] ?: true,
-        avatarShape = enumOrDefault(prefs[Keys.AVATAR_SHAPE], AvatarShapeOption.CIRCLE),
-        navLayout = enumOrDefault(prefs[Keys.NAV_LAYOUT], NavLayoutOption.BOTTOM_BAR),
-        iconStyle = enumOrDefault(prefs[Keys.ICON_STYLE], IconStyleOption.ROUNDED_MINIMAL),
-        animationSpeed = enumOrDefault(prefs[Keys.ANIMATION_SPEED], AnimationSpeedOption.SNAPPY),
-        answerGestureMode = enumOrDefault(prefs[Keys.ANSWER_GESTURE], AnswerGestureMode.SWIPE),
-        declineGestureMode = enumOrDefault(prefs[Keys.DECLINE_GESTURE], DeclineGestureMode.SWIPE),
-        gestureSensitivity = prefs[Keys.GESTURE_SENSITIVITY] ?: 0.72f,
-        preventBackgroundDismiss = prefs[Keys.PREVENT_BG_DISMISS] ?: true,
-        lockControlsInGame = prefs[Keys.LOCK_IN_GAME] ?: true,
-        lowRamMode = prefs[Keys.LOW_RAM_MODE] ?: false,
-        flipToSilence = prefs[Keys.FLIP_TO_SILENCE] ?: true,
-        smartCallScreening = prefs[Keys.SMART_SCREENING] ?: false,
-        externalLookupEnabled = prefs[Keys.EXTERNAL_LOOKUP] ?: true,
-        externalLookupUrlTemplate = prefs[Keys.EXTERNAL_URL_TEMPLATE] ?: "",
-        dualSimMode = enumOrDefault(prefs[Keys.DUAL_SIM_MODE], DualSimMode.ASK_EVERY_TIME),
-        sim1Label = prefs[Keys.SIM1_LABEL] ?: "SIM 1",
-        sim2Label = prefs[Keys.SIM2_LABEL] ?: "SIM 2",
-        sim1ColorArgb = prefs[Keys.SIM1_COLOR] ?: 0xFF00C853L,
-        sim2ColorArgb = prefs[Keys.SIM2_COLOR] ?: 0xFF42A5F5L,
-        lastUsedSimSlot = prefs[Keys.LAST_USED_SIM] ?: 0,
-        vibrationPattern = enumOrDefault(prefs[Keys.VIBRATION_PATTERN], VibrationPatternOption.STANDARD),
-        highImportanceCallNotifications = prefs[Keys.HIGH_IMPORTANCE_NOTIF] ?: true,
-        recordingQuality = enumOrDefault(prefs[Keys.RECORDING_QUALITY], RecordingQualityOption.STANDARD_AAC),
-        callRecordingEnabled = prefs[Keys.CALL_RECORDING_ENABLED] ?: true,
-        autoRecordAllCalls = prefs[Keys.AUTO_RECORD_ALL_CALLS] ?: false,
-        physicalButtonsEnabled = prefs[Keys.PHYSICAL_BUTTONS_ENABLED] ?: true,
-        longPressDurationMs = (prefs[Keys.LONG_PRESS_DURATION_MS] ?: 650).coerceIn(350, 1200),
-        rejectWithSmsTemplate = prefs[Keys.REJECT_SMS_TEMPLATE]
-          ?: "In a call right now, I'll call you back soon.",
-        physicalButtonMappings = PhysicalButtonDefaults.decodeMappings(prefs[Keys.PHYSICAL_BUTTON_MAPPINGS]),
-        callWallpaper = enumOrDefault(prefs[Keys.CALL_WALLPAPER], CallWallpaperOption.PURE_BLACK),
-        wakeScreenForCalls = prefs[Keys.WAKE_SCREEN] ?: true,
-        customRingtoneUri = prefs[Keys.CUSTOM_RINGTONE_URI] ?: "",
-        customRingtoneTitle = prefs[Keys.CUSTOM_RINGTONE_TITLE] ?: "System Default",
-        groupRingtoneUri = prefs[Keys.GROUP_RINGTONE_URI] ?: "",
-        groupRingtoneTitle = prefs[Keys.GROUP_RINGTONE_TITLE] ?: "Same as Default",
-        hapticDialPad = prefs[Keys.HAPTIC_DIALPAD] ?: true
-      )
+      val current = readFromPreferences(prefs)
       val next = transform(current)
       prefs[Keys.THEME_MODE] = next.themeMode.name
       prefs[Keys.ACCENT_COLOR] = next.accentColorArgb
@@ -213,6 +132,7 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.INCOMING_LAYOUT] = next.incomingCallLayout.name
       prefs[Keys.ONGOING_LAYOUT] = next.ongoingCallLayout.name
       prefs[Keys.FLOATING_PILL] = next.floatingCallPillEnabled
+      prefs[Keys.DYNAMIC_ISLAND_COMPACT_DEFAULT] = next.dynamicIslandCompactDefault
       prefs[Keys.AVATAR_SHAPE] = next.avatarShape.name
       prefs[Keys.NAV_LAYOUT] = next.navLayout.name
       prefs[Keys.ICON_STYLE] = next.iconStyle.name
@@ -224,6 +144,7 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.LOCK_IN_GAME] = next.lockControlsInGame
       prefs[Keys.LOW_RAM_MODE] = next.lowRamMode
       prefs[Keys.FLIP_TO_SILENCE] = next.flipToSilence
+      prefs[Keys.SILENCE_RINGER_SCREEN_OFF] = next.silenceRingerOnScreenOff
       prefs[Keys.SMART_SCREENING] = next.smartCallScreening
       prefs[Keys.EXTERNAL_LOOKUP] = next.externalLookupEnabled
       prefs[Keys.EXTERNAL_URL_TEMPLATE] = next.externalLookupUrlTemplate
@@ -238,6 +159,7 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.RECORDING_QUALITY] = next.recordingQuality.name
       prefs[Keys.CALL_RECORDING_ENABLED] = next.callRecordingEnabled
       prefs[Keys.AUTO_RECORD_ALL_CALLS] = next.autoRecordAllCalls
+      prefs[Keys.RECORDING_CONSENT_BANNER] = next.recordingConsentBanner
       prefs[Keys.PHYSICAL_BUTTONS_ENABLED] = next.physicalButtonsEnabled
       prefs[Keys.LONG_PRESS_DURATION_MS] = next.longPressDurationMs.coerceIn(350, 1200)
       prefs[Keys.REJECT_SMS_TEMPLATE] = next.rejectWithSmsTemplate
@@ -249,11 +171,101 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.GROUP_RINGTONE_URI] = next.groupRingtoneUri
       prefs[Keys.GROUP_RINGTONE_TITLE] = next.groupRingtoneTitle
       prefs[Keys.HAPTIC_DIALPAD] = next.hapticDialPad
+      prefs[Keys.SAVED_PLAYBACK_ID] = next.savedPlaybackRecordingId
+      prefs[Keys.SAVED_PLAYBACK_POS_MS] = next.savedPlaybackPositionMs.coerceAtLeast(0)
+      prefs[Keys.SAVED_PLAYBACK_SPEED] = next.savedPlaybackSpeed.coerceIn(0.5f, 2.0f)
+      prefs[Keys.AI_ENABLED] = next.aiEnabled
+      prefs[Keys.AI_OFFLINE_FALLBACK] = next.aiOfflineFallbackEnabled
+      prefs[Keys.AI_PROVIDER] = next.aiProvider.name
+      prefs[Keys.AI_BASE_URL] = next.aiBaseUrl
+      prefs[Keys.AI_MODEL] = next.aiModel
+      prefs[Keys.AI_TEMPERATURE] = next.aiTemperature.coerceIn(0f, 1.5f)
+      prefs[Keys.AI_MAX_TOKENS] = next.aiMaxTokens.coerceIn(100, 4096)
+      prefs[Keys.AI_DAILY_REQUESTS] = next.aiDailyRequestsCount.coerceAtLeast(0)
+      prefs[Keys.AI_DAILY_DATE] = next.aiDailyRequestsDate
+      prefs[Keys.AI_TOTAL_TOKENS] = next.aiTotalTokensEstimate.coerceAtLeast(0L)
+      prefs[Keys.AI_DAILY_LIMIT] = next.aiDailyRequestLimit.coerceIn(5, 500)
+      prefs[Keys.AI_LANGUAGE] = next.aiPreferredLanguage.name
+      prefs[Keys.REMOTE_THEME_CATALOGUE_URL] = next.remoteThemeCatalogueUrl
     }
   }
 
   suspend fun resetAll() {
     context.sonicDataStore.edit { it.clear() }
+  }
+
+  private fun readFromPreferences(prefs: Preferences): SonicSettings {
+    val provider = enumOrDefault(prefs[Keys.AI_PROVIDER], AiProviderOption.GEMINI)
+    return SonicSettings(
+      themeMode = enumOrDefault(prefs[Keys.THEME_MODE], SonicThemeMode.SUPER_AMOLED),
+      accentColorArgb = prefs[Keys.ACCENT_COLOR] ?: 0xFF00C853L,
+      callButtonColorArgb = prefs[Keys.CALL_BTN_COLOR] ?: 0xFF00C853L,
+      declineButtonColorArgb = prefs[Keys.DECLINE_BTN_COLOR] ?: 0xFFD32F2FL,
+      keypadButtonSize = enumOrDefault(prefs[Keys.KEYPAD_SIZE], KeypadButtonSize.STANDARD),
+      keypadSpacing = enumOrDefault(prefs[Keys.KEYPAD_SPACING], KeypadSpacing.BALANCED),
+      numberFont = enumOrDefault(prefs[Keys.NUMBER_FONT], FontChoice.SPACE_GROTESK),
+      contactFont = enumOrDefault(prefs[Keys.CONTACT_FONT], FontChoice.PLUS_JAKARTA),
+      callDisplayMode = enumOrDefault(prefs[Keys.CALL_DISPLAY_MODE], CallDisplayMode.FULL_SCREEN),
+      incomingCallLayout = enumOrDefault(prefs[Keys.INCOMING_LAYOUT], IncomingCallLayout.FULL_SCREEN),
+      ongoingCallLayout = enumOrDefault(prefs[Keys.ONGOING_LAYOUT], OngoingCallLayout.EXPANDED_CARD),
+      floatingCallPillEnabled = prefs[Keys.FLOATING_PILL] ?: true,
+      dynamicIslandCompactDefault = prefs[Keys.DYNAMIC_ISLAND_COMPACT_DEFAULT] ?: true,
+      avatarShape = enumOrDefault(prefs[Keys.AVATAR_SHAPE], AvatarShapeOption.CIRCLE),
+      navLayout = enumOrDefault(prefs[Keys.NAV_LAYOUT], NavLayoutOption.BOTTOM_BAR),
+      iconStyle = enumOrDefault(prefs[Keys.ICON_STYLE], IconStyleOption.ROUNDED_MINIMAL),
+      animationSpeed = enumOrDefault(prefs[Keys.ANIMATION_SPEED], AnimationSpeedOption.SNAPPY),
+      answerGestureMode = enumOrDefault(prefs[Keys.ANSWER_GESTURE], AnswerGestureMode.SWIPE),
+      declineGestureMode = enumOrDefault(prefs[Keys.DECLINE_GESTURE], DeclineGestureMode.SWIPE),
+      gestureSensitivity = prefs[Keys.GESTURE_SENSITIVITY] ?: 0.72f,
+      preventBackgroundDismiss = prefs[Keys.PREVENT_BG_DISMISS] ?: true,
+      lockControlsInGame = prefs[Keys.LOCK_IN_GAME] ?: true,
+      lowRamMode = prefs[Keys.LOW_RAM_MODE] ?: false,
+      flipToSilence = prefs[Keys.FLIP_TO_SILENCE] ?: true,
+      silenceRingerOnScreenOff = prefs[Keys.SILENCE_RINGER_SCREEN_OFF] ?: true,
+      smartCallScreening = prefs[Keys.SMART_SCREENING] ?: false,
+      externalLookupEnabled = prefs[Keys.EXTERNAL_LOOKUP] ?: true,
+      externalLookupUrlTemplate = prefs[Keys.EXTERNAL_URL_TEMPLATE] ?: "",
+      dualSimMode = enumOrDefault(prefs[Keys.DUAL_SIM_MODE], DualSimMode.ASK_EVERY_TIME),
+      sim1Label = prefs[Keys.SIM1_LABEL] ?: "SIM 1",
+      sim2Label = prefs[Keys.SIM2_LABEL] ?: "SIM 2",
+      sim1ColorArgb = prefs[Keys.SIM1_COLOR] ?: 0xFF00C853L,
+      sim2ColorArgb = prefs[Keys.SIM2_COLOR] ?: 0xFF42A5F5L,
+      lastUsedSimSlot = prefs[Keys.LAST_USED_SIM] ?: 0,
+      vibrationPattern = enumOrDefault(prefs[Keys.VIBRATION_PATTERN], VibrationPatternOption.STANDARD),
+      highImportanceCallNotifications = prefs[Keys.HIGH_IMPORTANCE_NOTIF] ?: true,
+      recordingQuality = enumOrDefault(prefs[Keys.RECORDING_QUALITY], RecordingQualityOption.STANDARD_AAC),
+      callRecordingEnabled = prefs[Keys.CALL_RECORDING_ENABLED] ?: true,
+      autoRecordAllCalls = prefs[Keys.AUTO_RECORD_ALL_CALLS] ?: false,
+      recordingConsentBanner = prefs[Keys.RECORDING_CONSENT_BANNER] ?: true,
+      physicalButtonsEnabled = prefs[Keys.PHYSICAL_BUTTONS_ENABLED] ?: true,
+      longPressDurationMs = (prefs[Keys.LONG_PRESS_DURATION_MS] ?: 650).coerceIn(350, 1200),
+      rejectWithSmsTemplate = prefs[Keys.REJECT_SMS_TEMPLATE]
+        ?: "In a call right now, I'll call you back soon.",
+      physicalButtonMappings = PhysicalButtonDefaults.decodeMappings(prefs[Keys.PHYSICAL_BUTTON_MAPPINGS]),
+      callWallpaper = enumOrDefault(prefs[Keys.CALL_WALLPAPER], CallWallpaperOption.PURE_BLACK),
+      wakeScreenForCalls = prefs[Keys.WAKE_SCREEN] ?: true,
+      customRingtoneUri = prefs[Keys.CUSTOM_RINGTONE_URI] ?: "",
+      customRingtoneTitle = prefs[Keys.CUSTOM_RINGTONE_TITLE] ?: "System Default",
+      groupRingtoneUri = prefs[Keys.GROUP_RINGTONE_URI] ?: "",
+      groupRingtoneTitle = prefs[Keys.GROUP_RINGTONE_TITLE] ?: "Same as Default",
+      hapticDialPad = prefs[Keys.HAPTIC_DIALPAD] ?: true,
+      savedPlaybackRecordingId = prefs[Keys.SAVED_PLAYBACK_ID] ?: -1L,
+      savedPlaybackPositionMs = (prefs[Keys.SAVED_PLAYBACK_POS_MS] ?: 0).coerceAtLeast(0),
+      savedPlaybackSpeed = (prefs[Keys.SAVED_PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
+      aiEnabled = prefs[Keys.AI_ENABLED] ?: true,
+      aiOfflineFallbackEnabled = prefs[Keys.AI_OFFLINE_FALLBACK] ?: true,
+      aiProvider = provider,
+      aiBaseUrl = prefs[Keys.AI_BASE_URL] ?: provider.defaultBaseUrl,
+      aiModel = prefs[Keys.AI_MODEL] ?: provider.defaultModel,
+      aiTemperature = (prefs[Keys.AI_TEMPERATURE] ?: 0.3f).coerceIn(0f, 1.5f),
+      aiMaxTokens = (prefs[Keys.AI_MAX_TOKENS] ?: 600).coerceIn(100, 4096),
+      aiDailyRequestsCount = (prefs[Keys.AI_DAILY_REQUESTS] ?: 0).coerceAtLeast(0),
+      aiDailyRequestsDate = prefs[Keys.AI_DAILY_DATE] ?: "",
+      aiTotalTokensEstimate = (prefs[Keys.AI_TOTAL_TOKENS] ?: 0L).coerceAtLeast(0L),
+      aiDailyRequestLimit = (prefs[Keys.AI_DAILY_LIMIT] ?: 60).coerceIn(5, 500),
+      aiPreferredLanguage = enumOrDefault(prefs[Keys.AI_LANGUAGE], AiLanguageOption.AUTO),
+      remoteThemeCatalogueUrl = prefs[Keys.REMOTE_THEME_CATALOGUE_URL] ?: ""
+    )
   }
 
   private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {

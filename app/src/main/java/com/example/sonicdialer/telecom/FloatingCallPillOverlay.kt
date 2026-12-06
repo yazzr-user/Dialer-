@@ -24,8 +24,7 @@ import kotlin.math.abs
 
 /**
  * Lightweight native WindowManager Dynamic Island-style call pill (<1 MB RAM).
- * Supports both Incoming (Answer / Decline) and Ongoing/Outgoing (Mute, Speaker, Full Screen, End Call)
- * when Settings.canDrawOverlays(context) is true and InCallActivity is not foregrounded.
+ * Dynamically reflects active SonicThemeConfig colors, corner radius, and transparency.
  */
 class FloatingCallPillOverlay(
   private val context: Context,
@@ -38,14 +37,18 @@ class FloatingCallPillOverlay(
 ) {
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
   private var containerView: LinearLayout? = null
+  private var phoneIconView: ImageView? = null
   private var titleView: TextView? = null
   private var timerView: TextView? = null
   private var statusDot: View? = null
   private var incomingActionsRow: LinearLayout? = null
+  private var answerPillView: TextView? = null
+  private var declinePillView: TextView? = null
   private var endBtn: TextView? = null
   private var expandedActionsRow: LinearLayout? = null
   private var muteActionBtn: TextView? = null
   private var speakerActionBtn: TextView? = null
+  private var fullScreenActionBtn: TextView? = null
   private var layoutParams: WindowManager.LayoutParams? = null
 
   private var isExpanded: Boolean = false
@@ -58,7 +61,12 @@ class FloatingCallPillOverlay(
     statusOrDuration: String,
     isMuted: Boolean,
     isSpeakerOn: Boolean,
-    desiredExpanded: Boolean = isExpanded
+    desiredExpanded: Boolean = isExpanded,
+    pillBgArgb: Long = 0xFF0A0C0EL,
+    pillAccentArgb: Long = 0xFF00C853L,
+    declineColorArgb: Long = 0xFFD32F2FL,
+    cornerRadiusDp: Int = 28,
+    alpha: Float = 0.96f
   ) {
     if (!shouldShow || !Settings.canDrawOverlays(context) || windowManager == null) {
       dismiss()
@@ -76,15 +84,31 @@ class FloatingCallPillOverlay(
       updateWidthForMode(isRinging)
     }
 
+    val density = context.resources.displayMetrics.density
+    val accentColorInt = pillAccentArgb.toInt()
+    val declineColorInt = declineColorArgb.toInt()
+    val bgWithAlpha = applyAlpha(pillBgArgb.toInt(), alpha)
+    val borderWithAlpha = applyAlpha(accentColorInt, 0.55f)
+
+    (containerView?.background as? GradientDrawable)?.apply {
+      setColor(bgWithAlpha)
+      cornerRadius = cornerRadiusDp.coerceIn(12, 36) * density
+      setStroke((1 * density).toInt().coerceAtLeast(1), borderWithAlpha)
+    }
+    phoneIconView?.setColorFilter(accentColorInt)
+
     titleView?.text = if (!isRinging && isMuted) "$callerLabel • Muted" else callerLabel
     timerView?.text = statusOrDuration
-    timerView?.setTextColor(
-      if (isRinging) Color.parseColor("#B0BEC5") else Color.parseColor("#00E676")
-    )
+    timerView?.setTextColor(if (isRinging) Color.parseColor("#B0BEC5") else accentColorInt)
 
     (statusDot?.background as? GradientDrawable)?.setColor(
-      if (isRinging) Color.parseColor("#FFB300") else Color.parseColor("#00E676")
+      if (isRinging) Color.parseColor("#FFB300") else accentColorInt
     )
+
+    (answerPillView?.background as? GradientDrawable)?.setColor(accentColorInt)
+    (declinePillView?.background as? GradientDrawable)?.setColor(declineColorInt)
+    (endBtn?.background as? GradientDrawable)?.setColor(declineColorInt)
+    fullScreenActionBtn?.setTextColor(accentColorInt)
 
     incomingActionsRow?.visibility = if (isRinging) View.VISIBLE else View.GONE
     endBtn?.visibility = if (isRinging) View.GONE else View.VISIBLE
@@ -112,16 +136,25 @@ class FloatingCallPillOverlay(
     currentIsRinging = false
     val view = containerView ?: return
     containerView = null
+    phoneIconView = null
     titleView = null
     timerView = null
     statusDot = null
     incomingActionsRow = null
+    answerPillView = null
+    declinePillView = null
     endBtn = null
     expandedActionsRow = null
     muteActionBtn = null
     speakerActionBtn = null
+    fullScreenActionBtn = null
     layoutParams = null
     runCatching { windowManager?.removeViewImmediate(view) }
+  }
+
+  private fun applyAlpha(colorInt: Int, alpha: Float): Int {
+    val a = (alpha.coerceIn(0.4f, 1.0f) * 255).toInt().coerceIn(0, 255)
+    return (colorInt and 0x00FFFFFF) or (a shl 24)
   }
 
   private fun updateWidthForMode(isRinging: Boolean) {
@@ -182,6 +215,7 @@ class FloatingCallPillOverlay(
       setColorFilter(Color.parseColor("#00E676"))
       contentDescription = "Call indicator"
     }
+    phoneIconView = phoneIcon
     headerRow.addView(phoneIcon)
 
     val textCol = LinearLayout(context).apply {
@@ -205,7 +239,6 @@ class FloatingCallPillOverlay(
     textCol.addView(timeTv)
     headerRow.addView(textCol)
 
-    // Incoming quick action buttons (Decline + Answer)
     val incomingRow = LinearLayout(context).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
@@ -247,12 +280,13 @@ class FloatingCallPillOverlay(
       contentDescription = "Answer Call"
       setOnClickListener { onAnswer() }
     }
+    declinePillView = declinePill
+    answerPillView = answerPill
     incomingRow.addView(declinePill)
     incomingRow.addView(answerPill)
     incomingActionsRow = incomingRow
     headerRow.addView(incomingRow)
 
-    // Ongoing quick End Call button
     val quickEndBtn = TextView(context).apply {
       text = "End"
       setTextColor(Color.WHITE)
@@ -275,7 +309,6 @@ class FloatingCallPillOverlay(
     headerRow.addView(quickEndBtn)
     root.addView(headerRow)
 
-    // Expandable inline controls for ongoing Dynamic Island pill
     val expandedRow = LinearLayout(context).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER
@@ -316,6 +349,7 @@ class FloatingCallPillOverlay(
     expandedRow.addView(fullScreenBtn)
     muteActionBtn = muteBtn
     speakerActionBtn = speakerBtn
+    fullScreenActionBtn = fullScreenBtn
     expandedActionsRow = expandedRow
     root.addView(expandedRow)
 
@@ -385,10 +419,7 @@ class FloatingCallPillOverlay(
 
   private fun openInCallActivity() {
     val intent = Intent(context, InCallActivity::class.java).apply {
-      addFlags(
-        Intent.FLAG_ACTIVITY_NEW_TASK or
-          Intent.FLAG_ACTIVITY_SINGLE_TOP
-      )
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
     runCatching { context.startActivity(intent) }
   }

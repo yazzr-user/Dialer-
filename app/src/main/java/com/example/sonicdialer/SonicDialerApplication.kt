@@ -3,6 +3,9 @@ package com.example.sonicdialer
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.example.sonicdialer.ai.AiProviderAdapter
+import com.example.sonicdialer.ai.AutomationEngine
+import com.example.sonicdialer.ai.SecureCredentialStore
 import com.example.sonicdialer.data.local.SonicDatabase
 import com.example.sonicdialer.data.local.SonicPreferencesRepository
 import com.example.sonicdialer.data.repository.CallLogRepository
@@ -14,6 +17,8 @@ import com.example.sonicdialer.data.repository.SpamBlockRepository
 import com.example.sonicdialer.telecom.CallNotificationHelper
 import com.example.sonicdialer.telecom.CallRecordingManager
 import com.example.sonicdialer.telecom.SonicCallManager
+import com.example.sonicdialer.theme.RemoteThemeRepository
+import com.example.sonicdialer.theme.ThemeManager
 
 class SonicDialerApplication : Application(), ImageLoaderFactory {
 
@@ -24,7 +29,8 @@ class SonicDialerApplication : Application(), ImageLoaderFactory {
     super.onCreate()
     container = AppContainer(this)
     CallNotificationHelper.ensureChannels(this)
-    // Pre-initialize callManager so DataStore settings & contact preferences are cached synchronously
+    // Pre-initialize callManager & themeManager so DataStore settings & themes are cached synchronously
+    container.themeManager
     container.callManager
   }
 
@@ -44,6 +50,10 @@ class SonicDialerApplication : Application(), ImageLoaderFactory {
 class AppContainer(val application: Application) {
   val database: SonicDatabase by lazy { SonicDatabase.getInstance(application) }
   val preferencesRepository: SonicPreferencesRepository by lazy { SonicPreferencesRepository(application) }
+  val themeManager: ThemeManager by lazy { ThemeManager(application) }
+  val remoteThemeRepository: RemoteThemeRepository by lazy { RemoteThemeRepository(application) }
+  val secureCredentialStore: SecureCredentialStore by lazy { SecureCredentialStore(application) }
+  val aiProviderAdapter: AiProviderAdapter by lazy { AiProviderAdapter(secureCredentialStore) }
   val contactsRepository: ContactsRepository by lazy { ContactsRepository(application) }
   val spamBlockRepository: SpamBlockRepository by lazy {
     SpamBlockRepository(application, database.blockedRuleDao(), database.spamReportDao())
@@ -67,13 +77,22 @@ class AppContainer(val application: Application) {
   val callRecordingManager: CallRecordingManager by lazy {
     CallRecordingManager(application, recordingRepository)
   }
+  val automationEngine: AutomationEngine by lazy {
+    AutomationEngine(
+      application,
+      database.automationRuleDao(),
+      database.callReminderDao(),
+      preferencesRepository
+    )
+  }
   val callManager: SonicCallManager by lazy {
     SonicCallManager(
       application,
       callerIdRepository,
       preferencesRepository,
       database.contactPreferenceDao(),
-      callRecordingManager
+      callRecordingManager,
+      themeManager
     )
   }
 }

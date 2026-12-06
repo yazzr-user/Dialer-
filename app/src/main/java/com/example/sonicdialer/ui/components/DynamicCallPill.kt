@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,9 +53,8 @@ import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 
 /**
- * Dynamic Island-style Super AMOLED call pill.
- * Shows caller name, status dot, phone icon, live call timer, incoming Answer/Decline,
- * and expandable quick controls (Mute, Speaker, Open Call Screen, End Call).
+ * Dynamic Island-style active call pill.
+ * Uses active SonicThemeConfig background, accent, corner radius, transparency, and compact/expanded defaults.
  */
 @Composable
 fun DynamicCallPill(
@@ -71,14 +71,23 @@ fun DynamicCallPill(
 ) {
   val primary = session.primaryCall ?: return
   val sonic = LocalSonicColors.current
+  val themeCfg = sonic.themeConfig
   val isRinging = primary.state == Call.STATE_RINGING
-  var expanded by remember(primary.callId) { mutableStateOf(desiredExpanded ?: false) }
+  val defaultExpanded = !sonic.settings.dynamicIslandCompactDefault
+  var expanded by remember(primary.callId) {
+    mutableStateOf(desiredExpanded ?: defaultExpanded)
+  }
 
-  androidx.compose.runtime.LaunchedEffect(desiredExpanded) {
+  LaunchedEffect(desiredExpanded) {
     if (desiredExpanded != null) {
       expanded = desiredExpanded
     }
   }
+
+  val pillBg = Color(themeCfg.dynamicIslandBgArgb).copy(alpha = themeCfg.dynamicIslandAlpha.coerceIn(0.55f, 1.0f))
+  val pillAccent = Color(themeCfg.dynamicIslandAccentArgb)
+  val pillCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(12, 36).dp
+  val pillShape = RoundedCornerShape(pillCorner)
 
   val callerLabel = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number
   val statusLabel = when (primary.state) {
@@ -92,13 +101,13 @@ fun DynamicCallPill(
   }
 
   Surface(
-    shape = RoundedCornerShape(28.dp),
-    color = Color(0xFF0A0C0E),
+    shape = pillShape,
+    color = pillBg,
     modifier = modifier
       .widthIn(max = 560.dp)
       .fillMaxWidth()
       .padding(horizontal = 16.dp, vertical = 6.dp)
-      .border(1.dp, sonic.callGreen.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+      .border(1.dp, pillAccent.copy(alpha = 0.5f), pillShape)
       .testTag("dynamic_call_pill")
   ) {
     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -112,13 +121,13 @@ fun DynamicCallPill(
           modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(sonic.callGreen.copy(alpha = 0.16f)),
+            .background(pillAccent.copy(alpha = 0.16f)),
           contentAlignment = Alignment.Center
         ) {
           Icon(
             imageVector = Icons.Default.PhoneInTalk,
             contentDescription = "Call indicator",
-            tint = sonic.callGreen,
+            tint = pillAccent,
             modifier = Modifier.size(18.dp)
           )
         }
@@ -131,7 +140,7 @@ fun DynamicCallPill(
               modifier = Modifier
                 .size(7.dp)
                 .clip(CircleShape)
-                .background(if (isRinging) Color(0xFFFFB300) else sonic.callGreen)
+                .background(if (isRinging) Color(0xFFFFB300) else pillAccent)
             )
             Text(
               text = callerLabel,
@@ -149,7 +158,7 @@ fun DynamicCallPill(
               if (!isRinging && session.audioState.isMuted) append(" • Muted")
             },
             style = MaterialTheme.typography.labelSmall,
-            color = sonic.callGreen,
+            color = pillAccent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )

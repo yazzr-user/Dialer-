@@ -1,9 +1,18 @@
 package com.example.sonicdialer.telecom
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import androidx.core.content.ContextCompat
 import com.example.sonicdialer.data.local.CallRecordingEntity
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 object PlaybackMath {
   val SUPPORTED_SPEEDS = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -79,8 +88,10 @@ data class PlayerSnapshot(
 )
 
 class RecordingPlayerController(
+  private val context: Context? = null,
   private val onSnapshotChanged: (PlayerSnapshot) -> Unit,
-  private val onCompleted: () -> Unit
+  private val onCompleted: () -> Unit,
+  private val onPositionCheckpoint: (recordingId: Long, positionMs: Int, speed: Float) -> Unit = { _, _, _ -> }
 ) {
   private var mediaPlayer: MediaPlayer? = null
   private var currentRecordingId: Long? = null
@@ -88,6 +99,46 @@ class RecordingPlayerController(
   private var speedSupported: Boolean = true
   private var cachedDurationMs: Int = 0
   private var isPaused: Boolean = false
+
+  private val savedPositionsMs = ConcurrentHashMap<Long, Int>()
+  private var focusRequest: AudioFocusRequest? = null
+  private var noisyReceiverRegistered = false
+
+  private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    when (focusChange) {
+      AudioManager.AUDIOFOCUS_LOSS,
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        if (mediaPlayer != null && !isPaused) {
+          pause()
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        runCatching { mediaPlayer?.setVolume(0.25f, 0.25f) }
+      }
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        runCatching { mediaPlayer?.setVolume(1.0f, 1.0f) }
+      }
+    }
+  }
+
+  private val becomingNoisyReceiver = object : BroadcastReceiver() {
+    override fun onReceive(ctx: Context?, intent: Intent?) {
+      if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && mediaPlayer != null && !isPaused) {
+        pause()
+      }
+    }
+  }
+
+  fun seedSavedState(recordingId: Long, positionMs: Int, speed: Float) {
+    if (recordingId > 0L && positionMs > 0) {
+      savedPositionsMs[recordingId] = positionMs
+    }
+    if (speed in PlaybackMath.SUPPORTED_SPEEDS) {
+      currentSpeed = speed
+    }
+  }
+
+  fun savedPositionFor(recordingId: Long): Int = savedPositionsMs[recordingId] ?: 0
 
   fun togglePlayPause(recording: CallRecordingEntity): PlayerSnapshot {
     if (currentRecordingId == recording.id && mediaPlayer != null) {
@@ -102,6 +153,7 @@ class RecordingPlayerController(
   }
 
   fun play(recording: CallRecordingEntity): PlayerSnapshot {
+    saveCurrentPositionCheckpoint()
     stopInternal(clearError = true)
     val file = File(recording.filePath)
     val validationError = PlaybackMath.validatePlayableFile(file, inspectMetadata = true)
@@ -121,6 +173,12 @@ class RecordingPlayerController(
 
     val player = MediaPlayer()
     val prepared = runCatching {
+      player.setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+      )
       player.setDataSource(file.absolutePath)
       player.prepare()
       true
@@ -142,6 +200,28 @@ class RecordingPlayerController(
     }
 
     cachedDurationMs = player.duration.coerceAtLeast(recording.durationMs.toInt().coerceAtLeast(0))
+    val resumePos = (savedPositionsMs[recording.id] ?: 0).let { pos ->
+      if (pos in 1 until (cachedDurationMs - 750).coerceAtLeast(1)) pos else 0
+    }
+    if (resumePos > 0) {
+      runCatching { player.seekTo(resumePos) }
+    }
+
+    if (!requestAudioFocus()) {
+      runCatching { player.release() }
+      val snapshot = PlayerSnapshot(
+        playingId = recording.id,
+        isPlaying = false,
+        positionMs = resumePos,
+        durationMs = cachedDurationMs,
+        playbackSpeed = currentSpeed,
+        isSpeedSupported = speedSupported,
+        errorMessage = "Audio focus unavailable right now (another call or media session is active)."
+      )
+      onSnapshotChanged(snapshot)
+      return snapshot
+    }
+
     speedSupported = applySpeedSafely(player, currentSpeed)
     val started = runCatching {
       player.start()
@@ -149,6 +229,7 @@ class RecordingPlayerController(
     }.getOrDefault(false)
 
     if (!started) {
+      abandonAudioFocus()
       runCatching { player.release() }
       val snapshot = PlayerSnapshot(
         playingId = recording.id,
@@ -166,8 +247,11 @@ class RecordingPlayerController(
     mediaPlayer = player
     currentRecordingId = recording.id
     isPaused = false
+    registerNoisyReceiver()
 
     player.setOnCompletionListener {
+      savedPositionsMs.remove(recording.id)
+      onPositionCheckpoint(-1L, 0, currentSpeed)
       stop()
       onCompleted()
     }
@@ -190,7 +274,7 @@ class RecordingPlayerController(
     val snapshot = PlayerSnapshot(
       playingId = recording.id,
       isPlaying = true,
-      positionMs = 0,
+      positionMs = resumePos,
       durationMs = cachedDurationMs,
       playbackSpeed = if (speedSupported) currentSpeed else 1.0f,
       isSpeedSupported = speedSupported,
@@ -208,6 +292,10 @@ class RecordingPlayerController(
       isPaused = true
       current
     }.getOrDefault(0)
+    currentRecordingId?.let { recId ->
+      savedPositionsMs[recId] = pos
+      onPositionCheckpoint(recId, pos, currentSpeed)
+    }
     val snapshot = PlayerSnapshot(
       playingId = currentRecordingId,
       isPlaying = false,
@@ -223,6 +311,12 @@ class RecordingPlayerController(
 
   fun resume(): PlayerSnapshot {
     val player = mediaPlayer ?: return currentSnapshot()
+    if (!requestAudioFocus()) {
+      return currentSnapshot().copy(
+        errorMessage = "Cannot resume playback while audio focus is held by an active call."
+      )
+    }
+    registerNoisyReceiver()
     speedSupported = applySpeedSafely(player, currentSpeed)
     runCatching {
       player.start()
@@ -246,6 +340,10 @@ class RecordingPlayerController(
     val player = mediaPlayer ?: return currentSnapshot()
     val clamped = PlaybackMath.clampSeekPosition(targetMs, cachedDurationMs)
     runCatching { player.seekTo(clamped) }
+    currentRecordingId?.let { recId ->
+      savedPositionsMs[recId] = clamped
+      onPositionCheckpoint(recId, clamped, currentSpeed)
+    }
     val snapshot = PlayerSnapshot(
       playingId = currentRecordingId,
       isPlaying = !isPaused && runCatching { player.isPlaying }.getOrDefault(false),
@@ -273,6 +371,7 @@ class RecordingPlayerController(
         speedSupported = applySpeedSafely(player, speed)
       }
       val pos = runCatching { player.currentPosition.coerceAtLeast(0) }.getOrDefault(0)
+      currentRecordingId?.let { onPositionCheckpoint(it, pos, currentSpeed) }
       val snapshot = PlayerSnapshot(
         playingId = currentRecordingId,
         isPlaying = !isPaused,
@@ -295,6 +394,9 @@ class RecordingPlayerController(
     if (isPaused) return null
     val playing = runCatching { player.isPlaying }.getOrDefault(false)
     val pos = runCatching { player.currentPosition.coerceAtLeast(0) }.getOrDefault(0)
+    currentRecordingId?.let { recId ->
+      savedPositionsMs[recId] = pos
+    }
     return PlayerSnapshot(
       playingId = currentRecordingId,
       isPlaying = playing,
@@ -307,17 +409,28 @@ class RecordingPlayerController(
   }
 
   fun stop() {
+    saveCurrentPositionCheckpoint()
     stopInternal(clearError = true)
     onSnapshotChanged(PlayerSnapshot(playbackSpeed = currentSpeed, isSpeedSupported = speedSupported))
   }
 
   fun release() {
+    saveCurrentPositionCheckpoint()
     stopInternal(clearError = true)
   }
 
   fun currentRecordingIdOrNull(): Long? = currentRecordingId
 
+  private fun saveCurrentPositionCheckpoint() {
+    val recId = currentRecordingId ?: return
+    val pos = runCatching { mediaPlayer?.currentPosition?.coerceAtLeast(0) }.getOrNull() ?: return
+    savedPositionsMs[recId] = pos
+    onPositionCheckpoint(recId, pos, currentSpeed)
+  }
+
   private fun stopInternal(clearError: Boolean) {
+    unregisterNoisyReceiver()
+    abandonAudioFocus()
     val active = mediaPlayer
     mediaPlayer = null
     currentRecordingId = null
@@ -334,6 +447,53 @@ class RecordingPlayerController(
     }
   }
 
+  private fun requestAudioFocus(): Boolean {
+    val ctx = context ?: return true
+    val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return true
+    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+      .setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+      )
+      .setOnAudioFocusChangeListener(audioFocusChangeListener)
+      .build()
+    focusRequest = req
+    return runCatching {
+      am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }.getOrDefault(true)
+  }
+
+  private fun abandonAudioFocus() {
+    val ctx = context ?: return
+    val req = focusRequest ?: return
+    focusRequest = null
+    val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    runCatching { am.abandonAudioFocusRequest(req) }
+  }
+
+  private fun registerNoisyReceiver() {
+    val ctx = context ?: return
+    if (noisyReceiverRegistered) return
+    runCatching {
+      ContextCompat.registerReceiver(
+        ctx,
+        becomingNoisyReceiver,
+        IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+        ContextCompat.RECEIVER_NOT_EXPORTED
+      )
+      noisyReceiverRegistered = true
+    }
+  }
+
+  private fun unregisterNoisyReceiver() {
+    val ctx = context ?: return
+    if (!noisyReceiverRegistered) return
+    noisyReceiverRegistered = false
+    runCatching { ctx.unregisterReceiver(becomingNoisyReceiver) }
+  }
+
   private fun applySpeedSafely(player: MediaPlayer, speed: Float): Boolean {
     return runCatching {
       val params = player.playbackParams
@@ -344,10 +504,11 @@ class RecordingPlayerController(
   }
 
   private fun currentSnapshot(): PlayerSnapshot {
+    val pos = currentRecordingId?.let { savedPositionsMs[it] } ?: 0
     return PlayerSnapshot(
       playingId = currentRecordingId,
       isPlaying = false,
-      positionMs = 0,
+      positionMs = pos,
       durationMs = cachedDurationMs,
       playbackSpeed = currentSpeed,
       isSpeedSupported = speedSupported,

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.provider.CallLog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
@@ -23,10 +24,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -68,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
+import com.example.sonicdialer.data.model.CallLogItem
 import com.example.sonicdialer.data.model.ContactItem
 import com.example.sonicdialer.data.model.SimAccountInfo
 import com.example.sonicdialer.data.model.SonicSettings
@@ -75,8 +83,12 @@ import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.ui.components.AddEditContactDialog
 import com.example.sonicdialer.ui.components.ContactAvatar
 import com.example.sonicdialer.ui.components.SimSelectionDialog
+import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,6 +107,7 @@ fun ContactsScreen(
   onUpdateContact: (Long, String, List<String>) -> Unit,
   onDeleteContact: (Long) -> Unit,
   onSaveContactPref: (ContactPreferenceEntity) -> Unit,
+  callLogs: List<CallLogItem> = emptyList(),
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -296,6 +309,11 @@ fun ContactsScreen(
     val liveContact = contacts.firstOrNull { it.id == contact.id } ?: contact
     val pref = contactPreferences.firstOrNull { it.contactLookupKey == liveContact.lookupKey }
       ?: ContactPreferenceEntity(liveContact.lookupKey, liveContact.primaryNumber)
+    val contactCallHistory = remember(callLogs, liveContact) {
+      callLogs.filter { log ->
+        liveContact.phoneNumbers.any { PhoneNumberUtils.numbersMatch(it.number, log.number) }
+      }.take(8)
+    }
 
     ModalBottomSheet(
       onDismissRequest = { selectedContact = null },
@@ -304,6 +322,7 @@ fun ContactsScreen(
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
           .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
@@ -448,6 +467,71 @@ fun ContactsScreen(
             checked = pref.autoRecordAllowed,
             onCheckedChange = { onSaveContactPref(pref.copy(autoRecordAllowed = it)) }
           )
+        }
+
+        HorizontalDivider(color = sonic.dividerSubtle)
+
+        Text(
+          "Recent Call History (${contactCallHistory.size})",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("contact_call_history_header")
+        )
+        if (contactCallHistory.isEmpty()) {
+          Text(
+            "No recent calls recorded with this contact.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        } else {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            contactCallHistory.forEach { log ->
+              val timeStr = remember(log.dateMillis) {
+                SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(log.dateMillis))
+              }
+              val (icon, tint) = when (log.callType) {
+                CallLog.Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Filled.CallMade to sonic.callGreen
+                CallLog.Calls.MISSED_TYPE -> Icons.AutoMirrored.Filled.CallMissed to sonic.declineRed
+                CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> Icons.Default.Block to sonic.declineRed
+                else -> Icons.AutoMirrored.Filled.CallReceived to MaterialTheme.colorScheme.onSurfaceVariant
+              }
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    onPlaceCall(log.number, null, false) { simChooser = log.number to false }
+                  }
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                  Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = timeStr,
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = if (log.callType == CallLog.Calls.MISSED_TYPE) sonic.declineRed else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                      text = buildString {
+                        append(log.number)
+                        append(" • ")
+                        append(PhoneNumberUtils.formatDuration(log.durationSeconds))
+                        log.simDisplayLabel?.let { append(" • $it") }
+                      },
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
+                  Icon(Icons.Default.Call, contentDescription = "Call", tint = sonic.callGreen, modifier = Modifier.size(18.dp))
+                }
+              }
+            }
+          }
         }
 
         Spacer(Modifier.height(16.dp))

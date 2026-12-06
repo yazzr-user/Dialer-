@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.telecom.Call
 import android.telecom.CallAudioState
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -25,24 +26,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MainActivity
 import com.example.sonicdialer.SonicDialerApplication
 import com.example.sonicdialer.data.model.CallDisplayMode
+import com.example.sonicdialer.telecom.CallProximityController
 import com.example.sonicdialer.telecom.PhysicalButtonController
 import com.example.ui.theme.SonicDialerTheme
 
 class InCallActivity : ComponentActivity() {
 
   private val physicalButtonController = PhysicalButtonController()
+  private lateinit var proximityController: CallProximityController
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     configureLockscreenAndWake()
+    proximityController = CallProximityController(this)
 
     val app = application as SonicDialerApplication
     val callManager = app.container.callManager
     val prefsRepo = app.container.preferencesRepository
     val simRepo = app.container.simRepository
+    val themeManager = app.container.themeManager
 
-    // Reconcile with InCallService.calls in case activity was recreated during an active call
     callManager.reconcileActiveCalls()
     if (!callManager.sessionState.value.hasCalls) {
       finishImmediately()
@@ -51,8 +55,10 @@ class InCallActivity : ComponentActivity() {
 
     setContent {
       val settings by prefsRepo.settingsFlow.collectAsStateWithLifecycle(initialValue = callManager.currentSettings)
+      val activeTheme by themeManager.activeTheme.collectAsStateWithLifecycle()
       val session by callManager.sessionState.collectAsStateWithLifecycle()
       val recordingState by callManager.recordingManager.state.collectAsStateWithLifecycle()
+      val isProximityNear by proximityController.isNear.collectAsStateWithLifecycle()
       val sims = remember(settings) { simRepo.getActiveSims(settings) }
       val isLocked = remember(session.primaryCall?.callId) {
         (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
@@ -68,11 +74,34 @@ class InCallActivity : ComponentActivity() {
 
       LaunchedEffect(session.hasCalls) {
         if (!session.hasCalls) {
+          proximityController.release()
           finishImmediately()
         }
       }
 
-      SonicDialerTheme(settings = settings) {
+      // Engage Proximity Sensor + PROXIMITY_SCREEN_OFF_WAKE_LOCK only during active/dialing earpiece calls
+      LaunchedEffect(
+        session.hasCalls,
+        session.isIncomingRinging,
+        session.audioState.route,
+        session.primaryCall?.state
+      ) {
+        val primaryState = session.primaryCall?.state
+        val hasActiveOrDialing = session.hasCalls &&
+          primaryState != Call.STATE_DISCONNECTED &&
+          primaryState != Call.STATE_DISCONNECTING &&
+          primaryState != Call.STATE_SELECT_PHONE_ACCOUNT
+        val incomingOnly = session.isIncomingRinging &&
+          session.calls.all { it.state == Call.STATE_RINGING }
+        proximityController.updateState(
+          hasActiveOrDialingCall = hasActiveOrDialing,
+          isIncomingRingingOnly = incomingOnly,
+          audioRoute = session.audioState.route,
+          isForegroundCallUi = true
+        )
+      }
+
+      SonicDialerTheme(settings = settings, themeConfig = activeTheme) {
         if (session.hasCalls) {
           InCallScreen(
             session = session,
@@ -80,6 +109,7 @@ class InCallActivity : ComponentActivity() {
             settings = settings,
             availableSims = sims,
             forceFullScreen = isLocked,
+            isProximityNear = isProximityNear,
             onPresentationChanged = { fullScreen ->
               updateWindowBackground(fullScreen || isLocked)
             },
@@ -95,8 +125,10 @@ class InCallActivity : ComponentActivity() {
             onSwapCalls = { callManager.swapCalls() },
             onMergeCalls = { callManager.mergeCalls() },
             onAddCall = {
+              callManager.markUserMinimizedCallUi(true)
               startActivity(
                 Intent(this@InCallActivity, MainActivity::class.java).apply {
+                  putExtra(MainActivity.EXTRA_ADD_CALL_MODE, true)
                   addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
               )
@@ -111,9 +143,15 @@ class InCallActivity : ComponentActivity() {
                 recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
               }
             },
+            onTogglePauseResumeRecord = {
+              callManager.toggleRecordingPauseResume()
+            },
             onPlayDtmf = { ch -> callManager.playDtmf(ch) },
             onStopDtmf = { callManager.stopDtmf() },
-            onReturnToGame = { moveTaskToBack(true) },
+            onReturnToGame = {
+              callManager.markUserMinimizedCallUi(true)
+              moveTaskToBack(true)
+            },
             onToggleDialpad = { visible -> callManager.setDialpadVisible(visible) },
             onUiExpandedChanged = { expanded ->
               callManager.setUiModeOverride(
@@ -158,17 +196,31 @@ class InCallActivity : ComponentActivity() {
     val callManager = (application as? SonicDialerApplication)?.container?.callManager
     callManager?.reconcileActiveCalls()
     callManager?.setInCallActivityForeground(true)
-    if (callManager != null && !callManager.sessionState.value.hasCalls) {
-      finishImmediately()
+    if (callManager != null) {
+      val session = callManager.sessionState.value
+      if (!session.hasCalls) {
+        proximityController.release()
+        finishImmediately()
+      } else {
+        val primaryState = session.primaryCall?.state
+        val activeOrDialing = primaryState != Call.STATE_DISCONNECTED &&
+          primaryState != Call.STATE_DISCONNECTING &&
+          primaryState != Call.STATE_SELECT_PHONE_ACCOUNT
+        val incomingOnly = session.isIncomingRinging &&
+          session.calls.all { it.state == Call.STATE_RINGING }
+        proximityController.updateState(activeOrDialing, incomingOnly, session.audioState.route, true)
+      }
     }
   }
 
   override fun onPause() {
     super.onPause()
+    proximityController.release()
     (application as? SonicDialerApplication)?.container?.callManager?.setInCallActivityForeground(false)
   }
 
   override fun onDestroy() {
+    proximityController.release()
     physicalButtonController.reset()
     (application as? SonicDialerApplication)?.container?.callManager?.setInCallActivityForeground(false)
     super.onDestroy()

@@ -1,15 +1,29 @@
 package com.example.sonicdialer.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
+import android.provider.CallLog
 import android.provider.ContactsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.sonicdialer.SonicDialerApplication
+import com.example.sonicdialer.ai.AiCallResult
+import com.example.sonicdialer.ai.AnalyticsEngine
+import com.example.sonicdialer.ai.AutomationActionType
+import com.example.sonicdialer.ai.AutomationTriggerType
+import com.example.sonicdialer.ai.CallAnalyticsSummary
+import com.example.sonicdialer.ai.CallSummaryHelper
+import com.example.sonicdialer.ai.CallVoiceControl
+import com.example.sonicdialer.ai.OfflineCommandParser
+import com.example.sonicdialer.ai.ParsedAssistantIntent
+import com.example.sonicdialer.data.local.AutomationRuleEntity
 import com.example.sonicdialer.data.local.BlockedRuleEntity
+import com.example.sonicdialer.data.local.CallNoteSummaryEntity
 import com.example.sonicdialer.data.local.CallRecordingEntity
 import com.example.sonicdialer.data.local.CallReminderEntity
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
 import com.example.sonicdialer.data.local.SpamReportEntity
+import com.example.sonicdialer.data.model.AiProviderOption
 import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.ButtonPressType
 import com.example.sonicdialer.data.model.CallLogFilter
@@ -32,6 +46,11 @@ import com.example.sonicdialer.telecom.PlayerSnapshot
 import com.example.sonicdialer.telecom.RecordingCapabilityReport
 import com.example.sonicdialer.telecom.RecordingPlayerController
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.theme.LocalImagePaletteExtractor
+import com.example.sonicdialer.theme.RemoteThemeCatalogueItem
+import com.example.sonicdialer.theme.SonicThemeConfig
+import com.example.sonicdialer.ui.screens.AssistantChatMessage
+import com.example.sonicdialer.ui.screens.PendingAssistantCallConfirmation
 import com.example.sonicdialer.util.PhoneNumberUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,9 +60,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class PlaybackState(
   val playingId: Long? = null,
@@ -132,9 +156,77 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
   private var playbackJob: Job? = null
   private val playerController = RecordingPlayerController(
+    context = app,
     onSnapshotChanged = { snap -> applyPlayerSnapshot(snap) },
-    onCompleted = { stopProgressTicker() }
+    onCompleted = { stopProgressTicker() },
+    onPositionCheckpoint = { recId, posMs, speed ->
+      viewModelScope.launch {
+        container.preferencesRepository.update { s ->
+          s.copy(
+            savedPlaybackRecordingId = recId,
+            savedPlaybackPositionMs = posMs,
+            savedPlaybackSpeed = speed
+          )
+        }
+      }
+    }
   )
+
+  // Dynamic Theme Studio & Remote Catalogue states
+  val activeTheme: StateFlow<SonicThemeConfig> = container.themeManager.activeTheme
+  val previousTheme: StateFlow<SonicThemeConfig?> = container.themeManager.previousTheme
+  val savedThemes: StateFlow<List<SonicThemeConfig>> = container.themeManager.savedThemes
+
+  private val _remoteThemes = MutableStateFlow<List<RemoteThemeCatalogueItem>>(
+    container.remoteThemeRepository.loadCachedCatalogue()
+  )
+  val remoteThemes: StateFlow<List<RemoteThemeCatalogueItem>> = _remoteThemes.asStateFlow()
+
+  private val _remoteThemeStatus = MutableStateFlow<String?>(null)
+  val remoteThemeStatus: StateFlow<String?> = _remoteThemeStatus.asStateFlow()
+
+  private val _isRemoteThemesLoading = MutableStateFlow(false)
+  val isRemoteThemesLoading: StateFlow<Boolean> = _isRemoteThemesLoading.asStateFlow()
+
+  private val _isPhotoThemeGenerating = MutableStateFlow(false)
+  val isPhotoThemeGenerating: StateFlow<Boolean> = _isPhotoThemeGenerating.asStateFlow()
+
+  private val _photoThemeStatus = MutableStateFlow<String?>(null)
+  val photoThemeStatus: StateFlow<String?> = _photoThemeStatus.asStateFlow()
+
+  // Hybrid AI Assistant states
+  private val _assistantMessages = MutableStateFlow(
+    listOf(
+      AssistantChatMessage(
+        id = 1L,
+        isUser = false,
+        text = "Vanakkam! Ask in English, தமிழ், or Tanglish — e.g. \"Amma ku call pannu\", \"Show missed calls\", \"Open Theme Studio\", or \"Speaker on pannu\".",
+        modeBadge = "Hybrid AI Ready"
+      )
+    )
+  )
+  val assistantMessages: StateFlow<List<AssistantChatMessage>> = _assistantMessages.asStateFlow()
+
+  private val _pendingCallConfirmation = MutableStateFlow<PendingAssistantCallConfirmation?>(null)
+  val pendingCallConfirmation: StateFlow<PendingAssistantCallConfirmation?> = _pendingCallConfirmation.asStateFlow()
+
+  private val _ambiguousContactCandidates = MutableStateFlow<List<ContactItem>>(emptyList())
+  val ambiguousContactCandidates: StateFlow<List<ContactItem>> = _ambiguousContactCandidates.asStateFlow()
+
+  private val _isAssistantBusy = MutableStateFlow(false)
+  val isAssistantBusy: StateFlow<Boolean> = _isAssistantBusy.asStateFlow()
+
+  private val _connectionTestResult = MutableStateFlow<AiCallResult?>(null)
+  val connectionTestResult: StateFlow<AiCallResult?> = _connectionTestResult.asStateFlow()
+
+  private val _isTestingConnection = MutableStateFlow(false)
+  val isTestingConnection: StateFlow<Boolean> = _isTestingConnection.asStateFlow()
+
+  private val _isSummarizingCall = MutableStateFlow(false)
+  val isSummarizingCall: StateFlow<Boolean> = _isSummarizingCall.asStateFlow()
+
+  private val _credentialRefreshTick = MutableStateFlow(0)
+  val credentialRefreshTick: StateFlow<Int> = _credentialRefreshTick.asStateFlow()
 
   val blockRules: StateFlow<List<BlockedRuleEntity>> = container.spamBlockRepository.rulesFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -153,6 +245,18 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     container.database.callReminderDao().observeAll()
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  val callSummaries: StateFlow<List<CallNoteSummaryEntity>> =
+    container.database.callNoteSummaryDao().observeAll()
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val automationRules: StateFlow<List<AutomationRuleEntity>> =
+    container.database.automationRuleDao().observeAll()
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val callAnalytics: StateFlow<CallAnalyticsSummary> = _callLog
+    .map { logs -> AnalyticsEngine.compute(logs) }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CallAnalyticsSummary())
+
   val t9Matches: StateFlow<List<T9MatchResult>> = combine(_dialedDigits, _contacts) { query, all ->
     PhoneNumberUtils.searchContactsT9(query, all)
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -163,11 +267,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     items.filter { item ->
       val matchesFilter = when (filter) {
         CallLogFilter.ALL -> true
-        CallLogFilter.INCOMING -> item.callType == android.provider.CallLog.Calls.INCOMING_TYPE
-        CallLogFilter.OUTGOING -> item.callType == android.provider.CallLog.Calls.OUTGOING_TYPE
-        CallLogFilter.MISSED -> item.callType == android.provider.CallLog.Calls.MISSED_TYPE
-        CallLogFilter.REJECTED -> item.callType == android.provider.CallLog.Calls.REJECTED_TYPE
-        CallLogFilter.BLOCKED -> item.callType == android.provider.CallLog.Calls.BLOCKED_TYPE ||
+        CallLogFilter.INCOMING -> item.callType == CallLog.Calls.INCOMING_TYPE
+        CallLogFilter.OUTGOING -> item.callType == CallLog.Calls.OUTGOING_TYPE
+        CallLogFilter.MISSED -> item.callType == CallLog.Calls.MISSED_TYPE
+        CallLogFilter.REJECTED -> item.callType == CallLog.Calls.REJECTED_TYPE
+        CallLogFilter.BLOCKED -> item.callType == CallLog.Calls.BLOCKED_TYPE ||
           item.spamStatus == SpamStatus.BLOCKED
       }
       val q = query.trim().lowercase()
@@ -189,6 +293,21 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
   init {
     refreshSystemData()
+    viewModelScope.launch {
+      val initialSettings = container.preferencesRepository.settingsFlow.first()
+      playerController.seedSavedState(
+        initialSettings.savedPlaybackRecordingId,
+        initialSettings.savedPlaybackPositionMs,
+        initialSettings.savedPlaybackSpeed
+      )
+    }
+    viewModelScope.launch {
+      container.callManager.completedCallEvents.collect { event ->
+        container.automationEngine.onCallCompleted(event)
+        delay(450L)
+        refreshSystemData()
+      }
+    }
   }
 
   fun refreshSystemData() {
@@ -239,6 +358,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun clearCallFeedback() {
     _callFeedbackMessage.value = null
     container.callManager.clearCallErrorMessage()
+  }
+
+  fun navigateToRoute(route: String) {
+    _requestedRoute.value = route
   }
 
   fun openCallDetails(number: String?) {
@@ -483,6 +606,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun updateReminder(id: Long, number: String, name: String?, note: String, delayMinutes: Int) {
+    viewModelScope.launch {
+      val triggerAt = System.currentTimeMillis() + delayMinutes * 60_000L
+      container.database.callReminderDao().updateReminder(
+        id = id,
+        phoneNumber = number,
+        contactName = name,
+        note = note,
+        triggerAtMillis = triggerAt
+      )
+      CallReminderReceiver.schedule(app, id, number, name, note, triggerAt)
+    }
+  }
+
   fun completeReminder(id: Long) {
     viewModelScope.launch { container.database.callReminderDao().setCompleted(id, true) }
   }
@@ -591,6 +728,444 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun resetAllSettings() {
     viewModelScope.launch {
       container.preferencesRepository.resetAll()
+      container.themeManager.resetToDefault()
+    }
+  }
+
+  // --- Theme Studio, Photo-to-Theme & Remote Catalogue ---
+
+  fun applyTheme(theme: SonicThemeConfig) = container.themeManager.applyTheme(theme)
+
+  fun rollbackTheme() {
+    if (!container.themeManager.rollbackPreviousTheme()) {
+      _callFeedbackMessage.value = "No previous theme available to restore."
+    }
+  }
+
+  fun resetThemeToDefault() = container.themeManager.resetToDefault()
+
+  fun saveCustomTheme(theme: SonicThemeConfig) {
+    val saved = container.themeManager.saveCustomTheme(theme, applyImmediately = true)
+    _callFeedbackMessage.value = "Saved theme \"${saved.name}\""
+  }
+
+  fun deleteSavedTheme(themeId: String) = container.themeManager.deleteSavedTheme(themeId)
+
+  fun importThemeJson(json: String): Result<SonicThemeConfig> = container.themeManager.importThemeJson(json)
+
+  fun extractOfflinePhotoTheme(uri: Uri, preferDark: Boolean) {
+    if (_isPhotoThemeGenerating.value) return
+    viewModelScope.launch {
+      _isPhotoThemeGenerating.value = true
+      _photoThemeStatus.value = "Extracting palette locally..."
+      val result = LocalImagePaletteExtractor.extractThemeFromUri(app, uri, preferDark = preferDark)
+      result.onSuccess { theme ->
+        container.themeManager.applyTheme(theme)
+        _photoThemeStatus.value = "Applied offline photo palette (${theme.name}). Save to keep in library."
+      }.onFailure { err ->
+        _photoThemeStatus.value = "Extraction failed: ${err.message ?: "unknown error"}"
+      }
+      _isPhotoThemeGenerating.value = false
+    }
+  }
+
+  fun generateAiPhotoTheme(uri: Uri, preferDark: Boolean) {
+    if (_isPhotoThemeGenerating.value) return
+    viewModelScope.launch {
+      val currentSettings = settings.value
+      if (!canConsumeAiQuota(currentSettings)) {
+        _photoThemeStatus.value = "Daily AI request limit reached (${currentSettings.aiDailyRequestLimit}). Using offline extraction."
+        extractOfflinePhotoTheme(uri, preferDark)
+        return@launch
+      }
+      _isPhotoThemeGenerating.value = true
+      _photoThemeStatus.value = "Encoding downscaled image & requesting ${currentSettings.aiProvider.label}..."
+      val b64 = LocalImagePaletteExtractor.encodeDownscaledJpegBase64(app, uri)
+      if (b64.isFailure) {
+        _photoThemeStatus.value = "Failed to read image: ${b64.exceptionOrNull()?.message}"
+        _isPhotoThemeGenerating.value = false
+        return@launch
+      }
+      val aiThemeRes = container.aiProviderAdapter.generateThemeFromImage(
+        settings = currentSettings,
+        base64Jpeg = b64.getOrThrow(),
+        preferDark = preferDark
+      )
+      recordAiUsage(estimatedTokens = 320)
+      aiThemeRes.onSuccess { theme ->
+        container.themeManager.applyTheme(theme)
+        _photoThemeStatus.value = "AI generated theme \"${theme.name}\". Previewing live!"
+      }.onFailure { err ->
+        _photoThemeStatus.value = "AI failed (${err.message}). Falling back to offline palette..."
+        val offlineRes = LocalImagePaletteExtractor.extractThemeFromUri(app, uri, preferDark = preferDark)
+        offlineRes.onSuccess { container.themeManager.applyTheme(it) }
+      }
+      _isPhotoThemeGenerating.value = false
+    }
+  }
+
+  fun fetchRemoteThemes(manifestUrl: String) {
+    if (_isRemoteThemesLoading.value) return
+    viewModelScope.launch {
+      updateSettings { it.copy(remoteThemeCatalogueUrl = manifestUrl) }
+      _isRemoteThemesLoading.value = true
+      val res = container.remoteThemeRepository.fetchCatalogue(manifestUrl)
+      _remoteThemes.value = res.items
+      _remoteThemeStatus.value = res.message
+      _isRemoteThemesLoading.value = false
+    }
+  }
+
+  fun applyRemoteTheme(item: RemoteThemeCatalogueItem) {
+    container.themeManager.saveCustomTheme(item.config, applyImmediately = true)
+    _remoteThemeStatus.value = "Installed & applied \"${item.name}\" (v${item.version})."
+  }
+
+  fun deleteRemoteTheme(themeId: String) {
+    container.themeManager.deleteSavedTheme(themeId)
+    _remoteThemeStatus.value = "Removed theme from local library."
+  }
+
+  // --- Hybrid AI Assistant, Security & Connection Test ---
+
+  fun hasAiKeyConfigured(provider: AiProviderOption = settings.value.aiProvider): Boolean {
+    return container.secureCredentialStore.hasApiKey(provider)
+  }
+
+  fun getMaskedKeyPreview(provider: AiProviderOption = settings.value.aiProvider): String {
+    return container.secureCredentialStore.maskKeyPreview(provider)
+  }
+
+  fun saveAiApiKey(provider: AiProviderOption, key: String) {
+    val ok = container.secureCredentialStore.saveApiKey(provider, key)
+    _credentialRefreshTick.value++
+    _connectionTestResult.value = null
+    _callFeedbackMessage.value = if (ok) {
+      "Encrypted & saved ${provider.label} key in Android Keystore."
+    } else {
+      "Keystore encryption failed on this device."
+    }
+  }
+
+  fun clearAiApiKey(provider: AiProviderOption) {
+    container.secureCredentialStore.clearApiKey(provider)
+    _credentialRefreshTick.value++
+    _connectionTestResult.value = null
+    _callFeedbackMessage.value = "Cleared stored key for ${provider.label}."
+  }
+
+  fun testAiConnection() {
+    if (_isTestingConnection.value) return
+    viewModelScope.launch {
+      _isTestingConnection.value = true
+      _connectionTestResult.value = container.aiProviderAdapter.testConnection(settings.value)
+      _isTestingConnection.value = false
+    }
+  }
+
+  fun submitAssistantPrompt(rawPrompt: String) {
+    val clean = rawPrompt.trim()
+    if (clean.isEmpty()) return
+    appendAssistantMsg(isUser = true, text = clean)
+    _ambiguousContactCandidates.value = emptyList()
+    _pendingCallConfirmation.value = null
+
+    val intent = OfflineCommandParser.parse(clean, _contacts.value)
+    when (intent) {
+      is ParsedAssistantIntent.PlaceCallCandidate -> {
+        when {
+          intent.ambiguousMatches.size > 1 -> {
+            _ambiguousContactCandidates.value = intent.ambiguousMatches
+            appendAssistantMsg(
+              isUser = false,
+              text = "Found ${intent.ambiguousMatches.size} contacts matching \"${intent.query}\". Select who you want to call:",
+              modeBadge = "Offline NLU • Disambiguate"
+            )
+          }
+          !intent.resolvedNumber.isNullOrBlank() -> {
+            _pendingCallConfirmation.value = PendingAssistantCallConfirmation(
+              number = intent.resolvedNumber,
+              displayName = intent.matchedContact?.displayName
+            )
+            val label = intent.matchedContact?.displayName?.let { "$it (${intent.resolvedNumber})" }
+              ?: intent.resolvedNumber
+            appendAssistantMsg(
+              isUser = false,
+              text = "Ready to call $label. Confirm below to dial.",
+              modeBadge = "Offline NLU • Confirmation Required"
+            )
+          }
+          else -> {
+            appendAssistantMsg(
+              isUser = false,
+              text = "No saved contact or valid number matched \"${intent.query}\".",
+              modeBadge = "Offline NLU"
+            )
+          }
+        }
+      }
+      is ParsedAssistantIntent.ShowMissedCalls -> {
+        val missed = _callLog.value.filter { it.callType == CallLog.Calls.MISSED_TYPE }.take(5)
+        val reply = if (missed.isEmpty()) {
+          "You have no missed calls in your recent call history."
+        } else {
+          "Recent missed calls (${missed.size}):\n" + missed.joinToString("\n") { c ->
+            "• ${c.cachedName?.takeIf { it.isNotBlank() } ?: c.number}"
+          }
+        }
+        appendAssistantMsg(isUser = false, text = reply, modeBadge = "Offline NLU • Call Log")
+      }
+      is ParsedAssistantIntent.ShowCallHistory -> {
+        val target = intent.contactQuery.orEmpty()
+        val matching = if (target.isBlank()) {
+          _callLog.value.take(5)
+        } else {
+          _callLog.value.filter {
+            (it.cachedName?.contains(target, ignoreCase = true) == true) || it.number.contains(target)
+          }.take(5)
+        }
+        val reply = if (matching.isEmpty()) {
+          "No matching call history entries found."
+        } else {
+          "Recent calls:\n" + matching.joinToString("\n") { c ->
+            "• ${c.cachedName ?: c.number} (${PhoneNumberUtils.formatDuration(c.durationSeconds)})"
+          }
+        }
+        appendAssistantMsg(isUser = false, text = reply, modeBadge = "Offline NLU • History")
+      }
+      is ParsedAssistantIntent.SearchContact -> {
+        val matches = OfflineCommandParser.findMatchingContacts(intent.query, _contacts.value).take(5)
+        val reply = if (matches.isEmpty()) {
+          "No contacts matched \"${intent.query}\"."
+        } else {
+          "Contacts matching \"${intent.query}\":\n" + matches.joinToString("\n") {
+            "• ${it.displayName}: ${it.primaryNumber}"
+          }
+        }
+        appendAssistantMsg(isUser = false, text = reply, modeBadge = "Offline NLU • Contacts")
+      }
+      is ParsedAssistantIntent.ControlActiveCall -> {
+        val hasCalls = callSession.value.hasCalls
+        if (!hasCalls) {
+          appendAssistantMsg(
+            isUser = false,
+            text = "No active call right now to run \"${intent.control.label}\".",
+            modeBadge = "Offline NLU • Call Control"
+          )
+        } else {
+          when (intent.control) {
+            CallVoiceControl.MUTE -> if (!callSession.value.audioState.isMuted) toggleCallMute()
+            CallVoiceControl.UNMUTE -> if (callSession.value.audioState.isMuted) toggleCallMute()
+            CallVoiceControl.SPEAKER_ON -> container.callManager.toggleSpeaker()
+            CallVoiceControl.SPEAKER_OFF -> container.callManager.toggleSpeaker()
+            CallVoiceControl.END_CALL -> endActiveCall()
+            CallVoiceControl.TOGGLE_RECORD -> container.callManager.toggleRecording(settings.value.recordingQuality)
+          }
+          appendAssistantMsg(
+            isUser = false,
+            text = "Executed: ${intent.control.label}.",
+            modeBadge = "Offline NLU • Live Call"
+          )
+        }
+      }
+      is ParsedAssistantIntent.CreateReminder -> {
+        val matches = OfflineCommandParser.findMatchingContacts(intent.targetQuery, _contacts.value)
+        val contact = matches.firstOrNull()
+        val num = contact?.primaryNumber ?: intent.targetQuery
+        scheduleReminder(num, contact?.displayName, intent.note, intent.delayMinutes)
+        appendAssistantMsg(
+          isUser = false,
+          text = "Scheduled reminder for ${contact?.displayName ?: num} in ${intent.delayMinutes} minute(s).",
+          modeBadge = "Offline NLU • Reminder"
+        )
+      }
+      is ParsedAssistantIntent.NavigateScreen -> {
+        navigateToRoute(intent.route)
+        appendAssistantMsg(
+          isUser = false,
+          text = "Opening ${intent.label}...",
+          modeBadge = "Offline NLU • Navigation"
+        )
+      }
+      is ParsedAssistantIntent.SummarizeNotes -> {
+        navigateToRoute("analytics")
+        appendAssistantMsg(
+          isUser = false,
+          text = "Opening Call Notes & Summaries.",
+          modeBadge = "Offline NLU"
+        )
+      }
+      is ParsedAssistantIntent.ConversationalFallback -> {
+        handleOnlineOrFallbackAssistant(clean)
+      }
+    }
+  }
+
+  fun confirmPendingAssistantCall(pending: PendingAssistantCallConfirmation) {
+    _pendingCallConfirmation.value = null
+    placeCall(pending.number)
+    appendAssistantMsg(
+      isUser = false,
+      text = "Dialing ${pending.displayName ?: pending.number}...",
+      modeBadge = "Call Confirmed"
+    )
+  }
+
+  fun cancelPendingAssistantCall() {
+    _pendingCallConfirmation.value = null
+    appendAssistantMsg(isUser = false, text = "Call cancelled.", modeBadge = "Cancelled")
+  }
+
+  fun selectAmbiguousContact(contact: ContactItem) {
+    _ambiguousContactCandidates.value = emptyList()
+    _pendingCallConfirmation.value = PendingAssistantCallConfirmation(
+      number = contact.primaryNumber,
+      displayName = contact.displayName
+    )
+  }
+
+  private fun handleOnlineOrFallbackAssistant(cleanPrompt: String) {
+    val currentSettings = settings.value
+    if (!currentSettings.aiEnabled || !hasAiKeyConfigured(currentSettings.aiProvider)) {
+      appendAssistantMsg(
+        isUser = false,
+        text = "Offline mode active. Try commands like \"call [name]\", \"missed calls kaattu\", \"remind me in 10 min\", or configure an AI provider key in AI Settings for open chat.",
+        modeBadge = "Offline Assistant"
+      )
+      return
+    }
+    if (!canConsumeAiQuota(currentSettings)) {
+      appendAssistantMsg(
+        isUser = false,
+        text = "Daily AI request limit (${currentSettings.aiDailyRequestLimit}) reached. Offline commands continue to work!",
+        modeBadge = "Quota Limit"
+      )
+      return
+    }
+    viewModelScope.launch {
+      _isAssistantBusy.value = true
+      val stats = callAnalytics.value
+      val contextInfo = "Total recent calls: ${stats.totalCalls}, Missed: ${stats.missedCount}, Contacts: ${_contacts.value.size}"
+      val res = container.aiProviderAdapter.askAssistant(currentSettings, cleanPrompt, contextInfo)
+      if (res.success) {
+        recordAiUsage(res.estimatedTokens)
+        appendAssistantMsg(isUser = false, text = res.text, modeBadge = currentSettings.aiProvider.label)
+      } else {
+        appendAssistantMsg(
+          isUser = false,
+          text = "${res.errorMessage ?: "AI unreachable"}. Offline commands remain ready.",
+          modeBadge = "Offline Fallback"
+        )
+      }
+      _isAssistantBusy.value = false
+    }
+  }
+
+  private fun appendAssistantMsg(isUser: Boolean, text: String, modeBadge: String = "") {
+    val nextId = (System.currentTimeMillis() shl 4) + (_assistantMessages.value.size % 16)
+    _assistantMessages.value = (_assistantMessages.value + AssistantChatMessage(nextId, isUser, text, modeBadge)).takeLast(40)
+  }
+
+  // --- Call Notes, Summaries & Automation Rules ---
+
+  fun saveAndSummarizeCallNotes(
+    phoneNumber: String,
+    contactName: String?,
+    userNotes: String,
+    userTranscript: String,
+    hasUserConsent: Boolean,
+    useOnlineAi: Boolean
+  ) {
+    if (_isSummarizingCall.value || !hasUserConsent) return
+    viewModelScope.launch {
+      _isSummarizingCall.value = true
+      val label = contactName?.takeIf { it.isNotBlank() } ?: phoneNumber.ifBlank { "Caller" }
+      val currentSettings = settings.value
+      val summaryText = if (useOnlineAi && currentSettings.aiEnabled && hasAiKeyConfigured(currentSettings.aiProvider) && canConsumeAiQuota(currentSettings)) {
+        val aiRes = container.aiProviderAdapter.summarizeCallNotes(currentSettings, label, userNotes, userTranscript)
+        if (aiRes.success) {
+          recordAiUsage(aiRes.estimatedTokens)
+          aiRes.text
+        } else {
+          CallSummaryHelper.generateOfflineSummary(label, userNotes, userTranscript)
+        }
+      } else {
+        CallSummaryHelper.generateOfflineSummary(label, userNotes, userTranscript)
+      }
+      container.database.callNoteSummaryDao().upsert(
+        CallNoteSummaryEntity(
+          phoneNumber = phoneNumber.trim(),
+          contactName = contactName?.trim()?.ifBlank { null },
+          userNotes = userNotes.trim(),
+          userTranscript = userTranscript.trim(),
+          hasUserConsent = hasUserConsent,
+          aiSummaryText = summaryText
+        )
+      )
+      _isSummarizingCall.value = false
+    }
+  }
+
+  fun deleteCallSummary(id: Long) {
+    viewModelScope.launch { container.database.callNoteSummaryDao().deleteById(id) }
+  }
+
+  fun addAutomationRule(
+    name: String,
+    trigger: AutomationTriggerType,
+    triggerParam: String,
+    action: AutomationActionType,
+    actionParam: String
+  ) {
+    viewModelScope.launch {
+      container.database.automationRuleDao().upsert(
+        AutomationRuleEntity(
+          name = name,
+          triggerType = trigger.name,
+          triggerParam = triggerParam,
+          actionType = action.name,
+          actionParam = actionParam
+        )
+      )
+    }
+  }
+
+  fun toggleAutomationRule(id: Long, enabled: Boolean) {
+    viewModelScope.launch { container.database.automationRuleDao().setEnabled(id, enabled) }
+  }
+
+  fun deleteAutomationRule(id: Long) {
+    viewModelScope.launch { container.database.automationRuleDao().deleteById(id) }
+  }
+
+  fun evaluateBatteryAutomationNow() {
+    viewModelScope.launch {
+      val triggered = container.automationEngine.checkBatteryTriggers()
+      _callFeedbackMessage.value = if (triggered.isEmpty()) {
+        "Battery check complete: no battery thresholds crossed."
+      } else {
+        "Triggered automation: ${triggered.joinToString(", ")}"
+      }
+    }
+  }
+
+  private fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+  private fun canConsumeAiQuota(s: SonicSettings): Boolean {
+    val today = todayKey()
+    val countToday = if (s.aiDailyRequestsDate == today) s.aiDailyRequestsCount else 0
+    return countToday < s.aiDailyRequestLimit
+  }
+
+  private fun recordAiUsage(estimatedTokens: Int) {
+    val today = todayKey()
+    updateSettings { s ->
+      val currentCount = if (s.aiDailyRequestsDate == today) s.aiDailyRequestsCount else 0
+      s.copy(
+        aiDailyRequestsDate = today,
+        aiDailyRequestsCount = currentCount + 1,
+        aiTotalTokensEstimate = s.aiTotalTokensEstimate + estimatedTokens.coerceAtLeast(0)
+      )
     }
   }
 

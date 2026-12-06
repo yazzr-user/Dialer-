@@ -11,24 +11,46 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Reliable ringtone playback controller for InCallService (IN_CALL_SERVICE_RINGING = true).
- * Respects Silent/Vibrate mode, DND policy, ringtone volume, AudioFocus, and Bluetooth routing,
- * and stops immediately when the call is answered, rejected, silenced, or disconnected.
+ *
+ * Root causes addressed:
+ * - Previously used prepareAsync() returning true immediately, causing async OnErrorListener failures
+ *   to release the player silently without falling back to default ringtone or RingtoneManager.
+ * - Tracks preparation & playback state safely to prevent duplicate playback while allowing fallback.
+ * - Requests transient ringtone AudioFocus and restores previous audio state when the call stops/ends.
  */
 class CallRingtonePlayer(private val context: Context) {
+
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   private var mediaPlayer: MediaPlayer? = null
   private var fallbackRingtone: Ringtone? = null
   private var focusRequest: AudioFocusRequest? = null
   private var activeCallId: String? = null
+  private var isPreparing: Boolean = false
+  private var savedAudioMode: Int? = null
 
   private val ringtoneAudioAttributes: AudioAttributes by lazy {
     AudioAttributes.Builder()
       .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+      .setLegacyStreamType(AudioManager.STREAM_RING)
       .build()
+  }
+
+  private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+    when (change) {
+      AudioManager.AUDIOFOCUS_LOSS,
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        pauseOrSilenceForInterruption()
+      }
+    }
   }
 
   @Synchronized
@@ -37,7 +59,7 @@ class CallRingtonePlayer(private val context: Context) {
     customUriString: String?,
     isVipBypassDnd: Boolean = false
   ) {
-    if (activeCallId == callId && (mediaPlayer != null || fallbackRingtone?.isPlaying == true)) {
+    if (activeCallId == callId && (isPreparing || isPlaying())) {
       return
     }
     stop()
@@ -46,34 +68,64 @@ class CallRingtonePlayer(private val context: Context) {
     if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
       return
     }
-    if (audioManager.getStreamVolume(AudioManager.STREAM_RING) <= 0) {
+    val ringVolume = audioManager.getStreamVolume(AudioManager.STREAM_RING)
+    if (ringVolume <= 0) {
       return
     }
     if (!isAllowedByDnd(isVipBypassDnd)) {
       return
     }
 
-    val uri = resolveRingtoneUri(customUriString) ?: return
+    val uriCandidates = buildUriFallbackList(customUriString)
+    if (uriCandidates.isEmpty()) return
+
+    if (savedAudioMode == null) {
+      savedAudioMode = runCatching { audioManager.mode }.getOrNull()
+    }
     requestRingtoneFocus(audioManager)
     activeCallId = callId
+    isPreparing = true
 
-    val startedWithMediaPlayer = tryStartMediaPlayer(uri)
-    if (!startedWithMediaPlayer) {
-      val defaultUri = Settings.System.DEFAULT_RINGTONE_URI
-      val startedDefault = if (uri != defaultUri && defaultUri != null) {
-        tryStartMediaPlayer(defaultUri)
-      } else {
-        false
+    scope.launch {
+      var started = false
+      for (candidate in uriCandidates) {
+        if (!isCallStillActive(callId)) return@launch
+        if (tryStartMediaPlayerSync(callId, candidate)) {
+          started = true
+          break
+        }
       }
-      if (!startedDefault) {
-        tryStartFallbackRingtone(uri)
+      if (!started && isCallStillActive(callId)) {
+        tryStartFallbackRingtone(callId, uriCandidates)
       }
+      markPreparingDone(callId)
+    }
+  }
+
+  @Synchronized
+  private fun isCallStillActive(callId: String): Boolean = activeCallId == callId
+
+  @Synchronized
+  private fun markPreparingDone(callId: String) {
+    if (activeCallId == callId) {
+      isPreparing = false
+    }
+  }
+
+  @Synchronized
+  private fun pauseOrSilenceForInterruption() {
+    mediaPlayer?.let { mp ->
+      runCatching { if (mp.isPlaying) mp.pause() }
+    }
+    fallbackRingtone?.let { rt ->
+      runCatching { if (rt.isPlaying) rt.stop() }
     }
   }
 
   @Synchronized
   fun stop() {
     activeCallId = null
+    isPreparing = false
     mediaPlayer?.let { mp ->
       runCatching {
         if (mp.isPlaying) mp.stop()
@@ -93,6 +145,20 @@ class CallRingtonePlayer(private val context: Context) {
     abandonRingtoneFocus()
   }
 
+  @Synchronized
+  fun restoreAudioStateAfterCall() {
+    stop()
+    val prevMode = savedAudioMode ?: return
+    savedAudioMode = null
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    runCatching {
+      if (audioManager.mode != prevMode) {
+        audioManager.mode = prevMode
+      }
+    }
+  }
+
+  @Synchronized
   fun isPlaying(): Boolean {
     val mpPlaying = runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
     val rtPlaying = runCatching { fallbackRingtone?.isPlaying == true }.getOrDefault(false)
@@ -100,12 +166,21 @@ class CallRingtonePlayer(private val context: Context) {
   }
 
   fun resolveRingtoneUri(customUriString: String?): Uri? {
+    return buildUriFallbackList(customUriString).firstOrNull()
+  }
+
+  private fun buildUriFallbackList(customUriString: String?): List<Uri> {
+    val list = ArrayList<Uri>(3)
     if (!customUriString.isNullOrBlank()) {
-      val parsed = runCatching { Uri.parse(customUriString) }.getOrNull()
-      if (parsed != null) return parsed
+      runCatching { Uri.parse(customUriString) }.getOrNull()?.let { list.add(it) }
     }
-    return RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
-      ?: Settings.System.DEFAULT_RINGTONE_URI
+    RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)?.let {
+      if (!list.contains(it)) list.add(it)
+    }
+    Settings.System.DEFAULT_RINGTONE_URI?.let {
+      if (!list.contains(it)) list.add(it)
+    }
+    return list
   }
 
   private fun isAllowedByDnd(isVipBypassDnd: Boolean): Boolean {
@@ -122,45 +197,50 @@ class CallRingtonePlayer(private val context: Context) {
     }
   }
 
-  private fun tryStartMediaPlayer(uri: Uri): Boolean {
+  private fun tryStartMediaPlayerSync(callId: String, uri: Uri): Boolean {
     val player = MediaPlayer()
     return runCatching {
       player.setAudioAttributes(ringtoneAudioAttributes)
       player.setDataSource(context, uri)
       player.isLooping = true
-      player.setOnPreparedListener { prepared ->
-        if (activeCallId != null) {
-          runCatching { prepared.start() }
-        } else {
-          runCatching { prepared.release() }
+      player.prepare()
+      synchronized(this@CallRingtonePlayer) {
+        if (activeCallId != callId) {
+          runCatching { player.release() }
+          return false
         }
+        player.setOnErrorListener { failed, _, _ ->
+          runCatching { failed.release() }
+          synchronized(this@CallRingtonePlayer) {
+            if (mediaPlayer === failed) mediaPlayer = null
+          }
+          true
+        }
+        mediaPlayer = player
+        player.start()
       }
-      player.setOnErrorListener { failed, _, _ ->
-        runCatching { failed.release() }
-        if (mediaPlayer === failed) mediaPlayer = null
-        true
-      }
-      mediaPlayer = player
-      player.prepareAsync()
       true
     }.getOrElse {
       runCatching { player.release() }
-      if (mediaPlayer === player) mediaPlayer = null
       false
     }
   }
 
-  private fun tryStartFallbackRingtone(uri: Uri) {
-    val ringtone = RingtoneManager.getRingtone(context, uri)
-      ?: RingtoneManager.getRingtone(context, Settings.System.DEFAULT_RINGTONE_URI)
-      ?: return
-    runCatching {
-      ringtone.audioAttributes = ringtoneAudioAttributes
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        ringtone.isLooping = true
-      }
-      ringtone.play()
-      fallbackRingtone = ringtone
+  @Synchronized
+  private fun tryStartFallbackRingtone(callId: String, uriCandidates: List<Uri>) {
+    if (activeCallId != callId) return
+    for (uri in uriCandidates) {
+      val ringtone = runCatching { RingtoneManager.getRingtone(context, uri) }.getOrNull() ?: continue
+      val ok = runCatching {
+        ringtone.audioAttributes = ringtoneAudioAttributes
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          ringtone.isLooping = true
+        }
+        ringtone.play()
+        fallbackRingtone = ringtone
+        true
+      }.getOrDefault(false)
+      if (ok) return
     }
   }
 
@@ -169,18 +249,14 @@ class CallRingtonePlayer(private val context: Context) {
       val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(ringtoneAudioAttributes)
         .setAcceptsDelayedFocusGain(false)
-        .setOnAudioFocusChangeListener { change ->
-          if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            stop()
-          }
-        }
+        .setOnAudioFocusChangeListener(audioFocusListener)
         .build()
       focusRequest = req
       runCatching { audioManager.requestAudioFocus(req) }
     } else {
       @Suppress("DEPRECATION")
       runCatching {
-        audioManager.requestAudioFocus(null, AudioManager.STREAM_RING, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        audioManager.requestAudioFocus(audioFocusListener, AudioManager.STREAM_RING, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
       }
     }
   }
@@ -194,7 +270,7 @@ class CallRingtonePlayer(private val context: Context) {
       focusRequest = null
     } else {
       @Suppress("DEPRECATION")
-      runCatching { audioManager.abandonAudioFocus(null) }
+      runCatching { audioManager.abandonAudioFocus(audioFocusListener) }
     }
   }
 

@@ -458,5 +458,209 @@ class SonicDialerUnitTest {
     assertTrue(validEval.isValid)
     assertFalse(validEval.isSilent)
     assertEquals(5_200L, validEval.playableDurationMs)
+
+    // Pause / resume active duration calculation excludes paused intervals
+    val activeMs = RecordingAudioValidator.computeActiveRecordedMillis(
+      startedAtMs = 10_000L,
+      nowMs = 25_000L,
+      accumulatedPausedMs = 4_000L,
+      currentPauseStartedMs = 22_000L
+    )
+    assertEquals(8_000L, activeMs)
+  }
+
+  @Test
+  fun proximityMath_onlyEnablesScreenOffDuringForegroundActiveEarpieceCalls() {
+    assertTrue(com.example.sonicdialer.telecom.ProximityMath.isNearDistance(0f, 5f))
+    assertFalse(com.example.sonicdialer.telecom.ProximityMath.isNearDistance(5f, 5f))
+    assertFalse(com.example.sonicdialer.telecom.ProximityMath.isNearDistance(8f, 10f))
+
+    assertTrue(
+      com.example.sonicdialer.telecom.ProximityMath.shouldEnableProximityScreenOff(
+        hasActiveOrDialingCall = true,
+        isIncomingRingingOnly = false,
+        audioRoute = android.telecom.CallAudioState.ROUTE_EARPIECE,
+        isForegroundCallUi = true
+      )
+    )
+    assertFalse(
+      com.example.sonicdialer.telecom.ProximityMath.shouldEnableProximityScreenOff(
+        hasActiveOrDialingCall = true,
+        isIncomingRingingOnly = false,
+        audioRoute = android.telecom.CallAudioState.ROUTE_SPEAKER,
+        isForegroundCallUi = true
+      )
+    )
+    assertFalse(
+      com.example.sonicdialer.telecom.ProximityMath.shouldEnableProximityScreenOff(
+        hasActiveOrDialingCall = false,
+        isIncomingRingingOnly = true,
+        audioRoute = android.telecom.CallAudioState.ROUTE_EARPIECE,
+        isForegroundCallUi = true
+      )
+    )
+    assertFalse(
+      com.example.sonicdialer.telecom.ProximityMath.shouldEnableProximityScreenOff(
+        hasActiveOrDialingCall = true,
+        isIncomingRingingOnly = false,
+        audioRoute = android.telecom.CallAudioState.ROUTE_EARPIECE,
+        isForegroundCallUi = false
+      )
+    )
+  }
+
+  @Test
+  fun offlineCommandParser_handlesEnglishTamilTanglishAmbiguityAndNeverAutoDials() {
+    val contacts = listOf(
+      ContactItem(1L, "k1", "Amma", null, true, listOf(ContactPhoneEntry("+919876500001", "+919876500001", "Mobile"))),
+      ContactItem(2L, "k2", "Arun Kumar", null, false, listOf(ContactPhoneEntry("+919876500002", "+919876500002", "Mobile"))),
+      ContactItem(3L, "k3", "Arun Vijay", null, false, listOf(ContactPhoneEntry("+919876500003", "+919876500003", "Work")))
+    )
+
+    // Tanglish call intent resolves candidate without auto-dialing
+    val tanglishCall = com.example.sonicdialer.ai.OfflineCommandParser.parse("Amma ku call pannu", contacts)
+    assertTrue(tanglishCall is com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate)
+    val callCandidate = tanglishCall as com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate
+    assertEquals("+919876500001", callCandidate.resolvedNumber)
+    assertEquals("Amma", callCandidate.matchedContact?.displayName)
+
+    // Tamil Unicode call intent
+    val tamilCall = com.example.sonicdialer.ai.OfflineCommandParser.parse("அழை அம்மா", contacts)
+    assertTrue(tamilCall is com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate)
+    assertEquals("+919876500001", (tamilCall as com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate).resolvedNumber)
+
+    // Ambiguous contact query returns candidate list instead of guessing
+    val ambiguous = com.example.sonicdialer.ai.OfflineCommandParser.parse("call Arun", contacts)
+    assertTrue(ambiguous is com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate)
+    val ambigCandidate = ambiguous as com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate
+    assertNull(ambigCandidate.resolvedNumber)
+    assertEquals(2, ambigCandidate.ambiguousMatches.size)
+
+    // Tanglish & Tamil missed call intents
+    assertTrue(com.example.sonicdialer.ai.OfflineCommandParser.parse("missed calls kaattu", contacts) is com.example.sonicdialer.ai.ParsedAssistantIntent.ShowMissedCalls)
+    assertTrue(com.example.sonicdialer.ai.OfflineCommandParser.parse("மிஸ்டு கால் காட்டு", contacts) is com.example.sonicdialer.ai.ParsedAssistantIntent.ShowMissedCalls)
+
+    // Active call control
+    val speakerCmd = com.example.sonicdialer.ai.OfflineCommandParser.parse("speaker on pannu", contacts)
+    assertTrue(speakerCmd is com.example.sonicdialer.ai.ParsedAssistantIntent.ControlActiveCall)
+    assertEquals(com.example.sonicdialer.ai.CallVoiceControl.SPEAKER_ON, (speakerCmd as com.example.sonicdialer.ai.ParsedAssistantIntent.ControlActiveCall).control)
+
+    // Navigation & reminder
+    val themeNav = com.example.sonicdialer.ai.OfflineCommandParser.parse("Open Theme Studio", contacts)
+    assertEquals("theme_studio", (themeNav as com.example.sonicdialer.ai.ParsedAssistantIntent.NavigateScreen).route)
+    val rem = com.example.sonicdialer.ai.OfflineCommandParser.parse("Remind me to call Amma in 20 min", contacts)
+    assertEquals(20, (rem as com.example.sonicdialer.ai.ParsedAssistantIntent.CreateReminder).delayMinutes)
+  }
+
+  @Test
+  fun analyticsEngineAndSummaryHelper_computeAccurateMetricsAndFactSeparation() {
+    val now = 1_700_000_000_000L
+    val logs = listOf(
+      com.example.sonicdialer.data.model.CallLogItem(
+        id = 1L,
+        number = "+919876543210",
+        normalizedNumber = "+919876543210",
+        cachedName = "Priya",
+        photoUri = null,
+        callType = android.provider.CallLog.Calls.INCOMING_TYPE,
+        dateMillis = now - 3_600_000L,
+        durationSeconds = 120L,
+        simSlotIndex = 0,
+        simDisplayLabel = "SIM 1"
+      ),
+      com.example.sonicdialer.data.model.CallLogItem(
+        id = 2L,
+        number = "+919876543210",
+        normalizedNumber = "+919876543210",
+        cachedName = "Priya",
+        photoUri = null,
+        callType = android.provider.CallLog.Calls.MISSED_TYPE,
+        dateMillis = now - 1_800_000L,
+        durationSeconds = 0L,
+        simSlotIndex = 0,
+        simDisplayLabel = "SIM 1"
+      ),
+      com.example.sonicdialer.data.model.CallLogItem(
+        id = 3L,
+        number = "140999",
+        normalizedNumber = "140999",
+        cachedName = null,
+        photoUri = null,
+        callType = android.provider.CallLog.Calls.BLOCKED_TYPE,
+        dateMillis = now - 900_000L,
+        durationSeconds = 0L,
+        simSlotIndex = 0,
+        simDisplayLabel = "SIM 1",
+        spamStatus = com.example.sonicdialer.data.model.SpamStatus.BLOCKED
+      )
+    )
+
+    val summary = com.example.sonicdialer.ai.AnalyticsEngine.compute(logs, nowMillis = now)
+    assertEquals(3, summary.totalCalls)
+    assertEquals(1, summary.incomingAnswered)
+    assertEquals(1, summary.missedCount)
+    assertEquals(1, summary.blockedOrRejectedCount)
+    assertEquals(120L, summary.totalTalkSeconds)
+    assertEquals(7, summary.dailyBuckets.size)
+    assertEquals("Priya", summary.topContacts.first().displayLabel)
+    assertEquals(2, summary.topContacts.first().callCount)
+
+    val offlineNoteSummary = com.example.sonicdialer.ai.CallSummaryHelper.generateOfflineSummary(
+      contactLabel = "Priya",
+      userNotes = "Send invoice tomorrow morning.",
+      userTranscript = ""
+    )
+    assertTrue(offlineNoteSummary.contains("Observed Facts"))
+    assertTrue(offlineNoteSummary.contains("Suggested Next Steps"))
+    assertTrue(offlineNoteSummary.contains("Send invoice tomorrow morning"))
+  }
+
+  @Test
+  fun themePresetsAndMigration_preserveSchemaIntegrity() {
+    assertEquals(7, com.example.sonicdialer.theme.SonicThemePresets.builtIns.size)
+    val sanitized = com.example.sonicdialer.theme.SonicThemeConfig.sanitize(
+      com.example.sonicdialer.theme.SonicThemeConfig(
+        id = " bad id! ",
+        name = "",
+        cornerRadiusDp = 99,
+        dynamicIslandAlpha = 0.1f
+      )
+    )
+    assertEquals("bad_id_", sanitized.id)
+    assertEquals("Custom Theme", sanitized.name)
+    assertEquals(32, sanitized.cornerRadiusDp)
+    assertEquals(0.55f, sanitized.dynamicIslandAlpha, 0.001f)
+    assertEquals(1, com.example.sonicdialer.data.local.SonicDatabase.MIGRATION_1_2.startVersion)
+    assertEquals(2, com.example.sonicdialer.data.local.SonicDatabase.MIGRATION_1_2.endVersion)
+  }
+
+  @Test
+  fun themeColorsAndSanitization_preserveHexFormatting() {
+    assertEquals(0xFF29B6F6L, com.example.sonicdialer.theme.ThemeJsonSerializer.parseHexColor("#29B6F6", 0L))
+    assertEquals(0xAA112233L, com.example.sonicdialer.theme.ThemeJsonSerializer.parseHexColor("#AA112233", 0L))
+    assertEquals(0xFF000000L, com.example.sonicdialer.theme.ThemeJsonSerializer.parseHexColor("not-a-color", 0xFF000000L))
+    assertEquals("#FF00C853", com.example.sonicdialer.theme.ThemeJsonSerializer.argbToHex(0xFF00C853L))
+    assertTrue(com.example.sonicdialer.theme.ThemeJsonSerializer.fromJson("").isFailure)
+  }
+
+  @Test
+  fun aiProviderAdapter_rejectsNonHttpsAndExtractsCleanJsonFence() {
+    var threwNonHttps = false
+    try {
+      com.example.sonicdialer.ai.AiProviderAdapter.buildRequestSpec(
+        provider = com.example.sonicdialer.data.model.AiProviderOption.CUSTOM,
+        baseUrl = "http://insecure.example.com",
+        model = "test",
+        apiKey = "k",
+        systemPrompt = "",
+        userPrompt = "hi"
+      )
+    } catch (_: IllegalArgumentException) {
+      threwNonHttps = true
+    }
+    assertTrue(threwNonHttps)
+
+    val fenced = "```json\n{\"name\":\"Sunset\"}\n```"
+    assertEquals("{\"name\":\"Sunset\"}", com.example.sonicdialer.ai.AiProviderAdapter.extractJsonObject(fenced))
   }
 }

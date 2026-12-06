@@ -101,6 +101,45 @@ enum class RecordingQualityOption(val label: String, val bitRate: Int, val sampl
   HIGH_AAC("High Clarity AAC", 160_000, 44_100)
 }
 
+enum class AiProviderOption(
+  val label: String,
+  val defaultBaseUrl: String,
+  val defaultModel: String,
+  val supportsVision: Boolean
+) {
+  GEMINI(
+    label = "Google Gemini",
+    defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
+    defaultModel = "gemini-2.5-flash",
+    supportsVision = true
+  ),
+  OPENROUTER(
+    label = "OpenRouter",
+    defaultBaseUrl = "https://openrouter.ai/api/v1",
+    defaultModel = "google/gemini-2.0-flash-001",
+    supportsVision = true
+  ),
+  OPENAI_COMPATIBLE(
+    label = "OpenAI-Compatible",
+    defaultBaseUrl = "https://api.openai.com/v1",
+    defaultModel = "gpt-4o-mini",
+    supportsVision = true
+  ),
+  CUSTOM(
+    label = "Custom Endpoint",
+    defaultBaseUrl = "",
+    defaultModel = "custom-model",
+    supportsVision = true
+  )
+}
+
+enum class AiLanguageOption(val label: String) {
+  AUTO("Auto (EN / TA / Tanglish)"),
+  ENGLISH("English"),
+  TAMIL("தமிழ் (Tamil)"),
+  TANGLISH("Tanglish")
+}
+
 enum class PhysicalButton(
   val label: String,
   val isSupportedByAndroid: Boolean,
@@ -109,17 +148,17 @@ enum class PhysicalButton(
   VOLUME_UP(
     label = "Volume Up",
     isSupportedByAndroid = true,
-    supportNote = "Supported while Sonic Dialer or the call screen is visible."
+    supportNote = "Supported while Sonic AI Dialer or the call screen is visible."
   ),
   VOLUME_DOWN(
     label = "Volume Down",
     isSupportedByAndroid = true,
-    supportNote = "Supported while Sonic Dialer or the call screen is visible."
+    supportNote = "Supported while Sonic AI Dialer or the call screen is visible."
   ),
   POWER(
     label = "Power Button",
     isSupportedByAndroid = false,
-    supportNote = "Restricted by Android OS (reserved for screen lock, system power menu & Emergency SOS)."
+    supportNote = "Android OS forbids intercepting KEYCODE_POWER directly; Sonic AI Dialer listens for screen-off while ringing to silence alerts via TelecomManager."
   )
 }
 
@@ -231,6 +270,7 @@ data class SonicSettings(
   val incomingCallLayout: IncomingCallLayout = IncomingCallLayout.FULL_SCREEN,
   val ongoingCallLayout: OngoingCallLayout = OngoingCallLayout.EXPANDED_CARD,
   val floatingCallPillEnabled: Boolean = true,
+  val dynamicIslandCompactDefault: Boolean = true,
   val avatarShape: AvatarShapeOption = AvatarShapeOption.CIRCLE,
   val navLayout: NavLayoutOption = NavLayoutOption.BOTTOM_BAR,
   val iconStyle: IconStyleOption = IconStyleOption.ROUNDED_MINIMAL,
@@ -242,6 +282,7 @@ data class SonicSettings(
   val lockControlsInGame: Boolean = true,
   val lowRamMode: Boolean = false,
   val flipToSilence: Boolean = true,
+  val silenceRingerOnScreenOff: Boolean = true,
   val smartCallScreening: Boolean = false,
   val externalLookupEnabled: Boolean = true,
   val externalLookupUrlTemplate: String = "",
@@ -256,6 +297,7 @@ data class SonicSettings(
   val recordingQuality: RecordingQualityOption = RecordingQualityOption.STANDARD_AAC,
   val callRecordingEnabled: Boolean = true,
   val autoRecordAllCalls: Boolean = false,
+  val recordingConsentBanner: Boolean = true,
   val physicalButtonsEnabled: Boolean = true,
   val longPressDurationMs: Int = 650,
   val rejectWithSmsTemplate: String = "In a call right now, I'll call you back soon.",
@@ -266,7 +308,23 @@ data class SonicSettings(
   val customRingtoneTitle: String = "System Default",
   val groupRingtoneUri: String = "",
   val groupRingtoneTitle: String = "Same as Default",
-  val hapticDialPad: Boolean = true
+  val hapticDialPad: Boolean = true,
+  val savedPlaybackRecordingId: Long = -1L,
+  val savedPlaybackPositionMs: Int = 0,
+  val savedPlaybackSpeed: Float = 1.0f,
+  val aiEnabled: Boolean = true,
+  val aiOfflineFallbackEnabled: Boolean = true,
+  val aiProvider: AiProviderOption = AiProviderOption.GEMINI,
+  val aiBaseUrl: String = AiProviderOption.GEMINI.defaultBaseUrl,
+  val aiModel: String = AiProviderOption.GEMINI.defaultModel,
+  val aiTemperature: Float = 0.3f,
+  val aiMaxTokens: Int = 600,
+  val aiDailyRequestsCount: Int = 0,
+  val aiDailyRequestsDate: String = "",
+  val aiTotalTokensEstimate: Long = 0L,
+  val aiDailyRequestLimit: Int = 60,
+  val aiPreferredLanguage: AiLanguageOption = AiLanguageOption.AUTO,
+  val remoteThemeCatalogueUrl: String = ""
 )
 
 data class ContactPhoneEntry(
@@ -320,7 +378,8 @@ data class CallerIdentity(
   val spamStatus: SpamStatus,
   val reportCount: Int = 0,
   val photoUri: String? = null,
-  val externalStatusNote: String? = null
+  val externalStatusNote: String? = null,
+  val confidenceScore: Int = 0
 )
 
 data class T9MatchResult(

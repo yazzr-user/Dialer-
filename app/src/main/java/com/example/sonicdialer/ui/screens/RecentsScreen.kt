@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.sonicdialer.SonicDialerApplication
 import com.example.sonicdialer.data.local.CallRecordingEntity
+import com.example.sonicdialer.data.local.SpamReportEntity
 import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.CallLogFilter
 import com.example.sonicdialer.data.model.CallLogItem
@@ -111,6 +113,8 @@ fun RecentsScreen(
   onReportSpam: (String) -> Unit,
   onScheduleReminder: (String, String?, String, Int) -> Unit,
   onSaveContact: (String, List<String>) -> Unit,
+  spamReports: List<SpamReportEntity> = emptyList(),
+  onUnmarkSpam: (String) -> Unit = {},
   recordings: List<CallRecordingEntity> = emptyList(),
   playbackState: PlaybackState = PlaybackState(),
   onTogglePlayRecording: (CallRecordingEntity) -> Unit = {},
@@ -277,11 +281,16 @@ fun RecentsScreen(
         } else {
           items(callLogs, key = { it.id }) { item ->
             val isExpanded = expandedId == item.id
+            val spamMatch = remember(spamReports, item.number) {
+              spamReports.firstOrNull { PhoneNumberUtils.numbersMatch(it.normalizedNumber, item.number) }
+            }
             CallLogRowCard(
               item = item,
+              spamReport = spamMatch,
               isExpanded = isExpanded,
               settings = settings,
               onToggleExpand = { expandedId = if (isExpanded) null else item.id },
+              onOpenDetails = { detailTarget = item },
               onCall = {
                 onPlaceCall(item.number, null, false) {
                   simChooserNumber = item.number
@@ -294,6 +303,7 @@ fun RecentsScreen(
                 onBlockNumber(BlockRuleType.EXACT_NUMBER, item.number, item.cachedName ?: "Blocked from Recents")
               },
               onReportSpam = { onReportSpam(item.number) },
+              onUnmarkSpam = { onUnmarkSpam(item.number) },
               onDelete = { onDeleteEntry(item.id) }
             )
           }
@@ -472,6 +482,12 @@ fun RecentsScreen(
     val formattedTime = remember(item.dateMillis) {
       SimpleDateFormat("EEE, MMM d • h:mm a", Locale.getDefault()).format(Date(item.dateMillis))
     }
+    val matchingHistory = remember(callLogs, item.number) {
+      callLogs.filter { PhoneNumberUtils.numbersMatch(it.number, item.number) || it.number == item.number }.take(6)
+    }
+    val spamEvidence = remember(spamReports, item.number) {
+      spamReports.firstOrNull { PhoneNumberUtils.numbersMatch(it.normalizedNumber, item.number) }
+    }
     AlertDialog(
       onDismissRequest = { detailTarget = null },
       containerColor = MaterialTheme.colorScheme.surface,
@@ -479,16 +495,72 @@ fun RecentsScreen(
         Text(item.cachedName?.takeIf { it.isNotBlank() } ?: item.number)
       },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           if (!item.cachedName.isNullOrBlank()) {
             Text(item.number, style = MaterialTheme.typography.bodyLarge, fontFamily = settings.numberFont.toFontFamily())
           }
           Text(formattedTime, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(
+            "Caller ID Source: ${item.callerIdSource.label}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
           item.simDisplayLabel?.let { sim ->
             Text("SIM: $sim", style = MaterialTheme.typography.labelMedium, color = sonic.callGreen)
           }
           if (item.durationSeconds > 0) {
             Text("Duration: ${PhoneNumberUtils.formatDuration(item.durationSeconds)}", style = MaterialTheme.typography.bodyMedium)
+          }
+          if (spamEvidence != null || item.spamStatus == SpamStatus.SUSPICIOUS || item.spamStatus == SpamStatus.REPORTED_SPAM) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = sonic.warningAmber.copy(alpha = 0.14f),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, sonic.warningAmber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            ) {
+              Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  text = spamEvidence?.let { "${it.status.label} (${it.category} • ${it.reportCount} report(s))" }
+                    ?: item.spamStatus.label,
+                  style = MaterialTheme.typography.labelLarge,
+                  color = sonic.warningAmber
+                )
+                if (!spamEvidence?.notes.isNullOrBlank()) {
+                  Text(
+                    text = "Notes: ${spamEvidence?.notes}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                  )
+                }
+                TextButton(
+                  onClick = {
+                    onUnmarkSpam(item.number)
+                    detailTarget = null
+                  },
+                  modifier = Modifier.testTag("unmark_spam_detail_btn")
+                ) {
+                  Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = sonic.callGreen, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text("Mark as Safe (False Positive)", color = sonic.callGreen)
+                }
+              }
+            }
+          }
+          if (matchingHistory.size > 1) {
+            Text(
+              "History with this number (${matchingHistory.size}):",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            matchingHistory.forEach { past ->
+              val pastTime = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(past.dateMillis))
+              Text(
+                text = "• $pastTime (${PhoneNumberUtils.formatDuration(past.durationSeconds)})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
           }
         }
       },
@@ -587,15 +659,18 @@ fun RecentsScreen(
 @Composable
 private fun CallLogRowCard(
   item: CallLogItem,
+  spamReport: SpamReportEntity?,
   isExpanded: Boolean,
   settings: SonicSettings,
   onToggleExpand: () -> Unit,
+  onOpenDetails: () -> Unit,
   onCall: () -> Unit,
   onMessage: () -> Unit,
   onAddContact: () -> Unit,
   onRemind: () -> Unit,
   onBlock: () -> Unit,
   onReportSpam: () -> Unit,
+  onUnmarkSpam: () -> Unit,
   onDelete: () -> Unit
 ) {
   val sonic = LocalSonicColors.current
@@ -608,6 +683,9 @@ private fun CallLogRowCard(
     CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> Icons.Default.Block to sonic.declineRed
     else -> Icons.AutoMirrored.Filled.CallReceived to MaterialTheme.colorScheme.onSurfaceVariant
   }
+  val isFlaggedSpam = spamReport != null ||
+    item.spamStatus == SpamStatus.SUSPICIOUS ||
+    item.spamStatus == SpamStatus.REPORTED_SPAM
 
   Surface(
     shape = RoundedCornerShape(16.dp),
@@ -678,6 +756,9 @@ private fun CallLogRowCard(
             .padding(top = 10.dp),
           horizontalArrangement = Arrangement.SpaceEvenly
         ) {
+          IconButton(onClick = onOpenDetails) {
+            Icon(Icons.Default.History, contentDescription = "Call details")
+          }
           IconButton(onClick = onMessage) {
             Icon(Icons.AutoMirrored.Filled.Message, contentDescription = "Message")
           }
@@ -689,8 +770,14 @@ private fun CallLogRowCard(
           IconButton(onClick = onRemind) {
             Icon(Icons.Default.Alarm, contentDescription = "Call Reminder")
           }
-          IconButton(onClick = onReportSpam) {
-            Icon(Icons.Default.Report, contentDescription = "Report Spam", tint = sonic.warningAmber)
+          if (isFlaggedSpam) {
+            IconButton(onClick = onUnmarkSpam) {
+              Icon(Icons.Default.VerifiedUser, contentDescription = "Mark Safe", tint = sonic.callGreen)
+            }
+          } else {
+            IconButton(onClick = onReportSpam) {
+              Icon(Icons.Default.Report, contentDescription = "Report Spam", tint = sonic.warningAmber)
+            }
           }
           IconButton(onClick = onBlock) {
             Icon(Icons.Default.Block, contentDescription = "Block Number", tint = sonic.declineRed)

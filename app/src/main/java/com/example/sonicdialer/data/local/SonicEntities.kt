@@ -75,3 +75,31 @@ data class CallReminderEntity(
   val isCompleted: Boolean = false,
   val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "call_notes_summaries")
+data class CallNoteSummaryEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val callTimestampMillis: Long = System.currentTimeMillis(),
+  val phoneNumber: String,
+  val contactName: String?,
+  val userNotes: String,
+  val userTranscript: String = "",
+  val hasUserConsent: Boolean = true,
+  val aiSummaryText: String = "",
+  val aiKeyPointsJson: String = "",
+  val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "automation_rules")
+data class AutomationRuleEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val name: String,
+  val triggerType: String,
+  val triggerParam: String = "",
+  val actionType: String,
+  val actionParam: String = "",
+  val isEnabled: Boolean = true,
+  val lastTriggeredAt: Long = 0L,
+  val triggerCount: Int = 0,
+  val createdAt: Long = System.currentTimeMillis()
+)

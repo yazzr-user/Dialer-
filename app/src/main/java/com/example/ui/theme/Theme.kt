@@ -7,8 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.example.sonicdialer.data.model.FontChoice
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
+import com.example.sonicdialer.theme.SonicThemeConfig
+import com.example.sonicdialer.theme.SonicThemePresets
 
 data class SonicExtendedColors(
   val callGreen: Color = EmeraldCall,
@@ -16,7 +19,8 @@ data class SonicExtendedColors(
   val warningAmber: Color = SoftAmberWarn,
   val dividerSubtle: Color = AmoledDivider,
   val cardElevated: Color = AmoledSurfaceElevated,
-  val settings: SonicSettings = SonicSettings()
+  val settings: SonicSettings = SonicSettings(),
+  val themeConfig: SonicThemeConfig = SonicThemePresets.AMOLED_BLACK
 )
 
 val LocalSonicColors = staticCompositionLocalOf { SonicExtendedColors() }
@@ -24,72 +28,109 @@ val LocalSonicColors = staticCompositionLocalOf { SonicExtendedColors() }
 @Composable
 fun SonicDialerTheme(
   settings: SonicSettings = SonicSettings(),
+  themeConfig: SonicThemeConfig? = null,
   content: @Composable () -> Unit
 ) {
-  val accent = Color(settings.accentColorArgb)
-  val callColor = Color(settings.callButtonColorArgb)
-  val declineColor = Color(settings.declineButtonColorArgb)
+  val activeConfig = themeConfig ?: when (settings.themeMode) {
+    SonicThemeMode.SUPER_AMOLED -> SonicThemePresets.AMOLED_BLACK.copy(
+      accentColorArgb = settings.accentColorArgb,
+      callButtonColorArgb = settings.callButtonColorArgb,
+      declineButtonColorArgb = settings.declineButtonColorArgb,
+      numberFontStyleName = settings.numberFont.name,
+      fontStyleName = settings.contactFont.name
+    )
+    SonicThemeMode.CLASSIC_DARK -> SonicThemePresets.AMOLED_BLACK.copy(
+      backgroundColorArgb = ClassicDarkBg.value.toLong(),
+      surfaceColorArgb = ClassicDarkSurface.value.toLong(),
+      elevatedSurfaceColorArgb = ClassicDarkElevated.value.toLong(),
+      dividerColorArgb = 0xFF2D3138L,
+      accentColorArgb = settings.accentColorArgb,
+      callButtonColorArgb = settings.callButtonColorArgb,
+      declineButtonColorArgb = settings.declineButtonColorArgb,
+      numberFontStyleName = settings.numberFont.name,
+      fontStyleName = settings.contactFont.name
+    )
+    SonicThemeMode.LIGHT -> SonicThemePresets.LIGHT_CLEAN.copy(
+      accentColorArgb = settings.accentColorArgb,
+      callButtonColorArgb = settings.callButtonColorArgb,
+      declineButtonColorArgb = settings.declineButtonColorArgb,
+      numberFontStyleName = settings.numberFont.name,
+      fontStyleName = settings.contactFont.name
+    )
+  }
 
-  val colorScheme = when (settings.themeMode) {
-    SonicThemeMode.SUPER_AMOLED -> darkColorScheme(
-      primary = accent,
+  val accent = Color(activeConfig.accentColorArgb)
+  val primary = Color(activeConfig.primaryColorArgb)
+  val secondary = Color(activeConfig.secondaryColorArgb)
+  val callColor = Color(activeConfig.callButtonColorArgb)
+  val declineColor = Color(activeConfig.declineButtonColorArgb)
+  val bg = Color(activeConfig.backgroundColorArgb)
+  val surface = Color(activeConfig.surfaceColorArgb)
+  val elevated = Color(activeConfig.elevatedSurfaceColorArgb)
+  val divider = Color(activeConfig.dividerColorArgb)
+  val textPrimary = Color(activeConfig.textPrimaryArgb)
+  val textSecondary = Color(activeConfig.textSecondaryArgb)
+
+  val colorScheme = if (activeConfig.isDark) {
+    darkColorScheme(
+      primary = primary,
       onPrimary = Color.Black,
-      secondary = callColor,
+      secondary = secondary,
       onSecondary = Color.Black,
-      background = AmoledBlack,
-      onBackground = Color.White,
-      surface = AmoledSurface,
-      onSurface = Color.White,
-      surfaceVariant = AmoledSurfaceElevated,
-      onSurfaceVariant = SoftGreySecondary,
-      outline = AmoledDivider,
+      tertiary = accent,
+      background = bg,
+      onBackground = textPrimary,
+      surface = surface,
+      onSurface = textPrimary,
+      surfaceVariant = elevated,
+      onSurfaceVariant = textSecondary,
+      outline = divider,
       error = declineColor,
       onError = Color.White
     )
-    SonicThemeMode.CLASSIC_DARK -> darkColorScheme(
-      primary = accent,
-      onPrimary = Color.Black,
-      secondary = callColor,
-      onSecondary = Color.Black,
-      background = ClassicDarkBg,
-      onBackground = Color.White,
-      surface = ClassicDarkSurface,
-      onSurface = Color.White,
-      surfaceVariant = ClassicDarkElevated,
-      onSurfaceVariant = SoftGreySecondary,
-      outline = Color(0xFF2D3138),
-      error = declineColor,
-      onError = Color.White
-    )
-    SonicThemeMode.LIGHT -> lightColorScheme(
-      primary = accent,
+  } else {
+    lightColorScheme(
+      primary = primary,
       onPrimary = Color.White,
-      secondary = callColor,
+      secondary = secondary,
       onSecondary = Color.White,
-      background = LightBg,
-      onBackground = LightTextPrimary,
-      surface = LightSurface,
-      onSurface = LightTextPrimary,
-      surfaceVariant = LightElevated,
-      onSurfaceVariant = LightTextSecondary,
-      outline = Color(0xFFDADCE0),
+      tertiary = accent,
+      background = bg,
+      onBackground = textPrimary,
+      surface = surface,
+      onSurface = textPrimary,
+      surfaceVariant = elevated,
+      onSurfaceVariant = textSecondary,
+      outline = divider,
       error = declineColor,
       onError = Color.White
     )
   }
 
+  val contactFont = runCatching { FontChoice.valueOf(activeConfig.fontStyleName) }
+    .getOrDefault(settings.contactFont)
+  val numberFont = runCatching { FontChoice.valueOf(activeConfig.numberFontStyleName) }
+    .getOrDefault(settings.numberFont)
+
   val extended = SonicExtendedColors(
     callGreen = callColor,
     declineRed = declineColor,
     warningAmber = SoftAmberWarn,
-    dividerSubtle = colorScheme.outline,
-    cardElevated = colorScheme.surfaceVariant,
-    settings = settings
+    dividerSubtle = divider,
+    cardElevated = elevated,
+    settings = settings.copy(
+      accentColorArgb = activeConfig.accentColorArgb,
+      callButtonColorArgb = activeConfig.callButtonColorArgb,
+      declineButtonColorArgb = activeConfig.declineButtonColorArgb,
+      contactFont = contactFont,
+      numberFont = numberFont
+    ),
+    themeConfig = activeConfig
   )
 
   val typography = buildSonicTypography(
-    contactFont = settings.contactFont,
-    numberFont = settings.numberFont
+    contactFont = contactFont,
+    numberFont = numberFont
   )
 
   CompositionLocalProvider(LocalSonicColors provides extended) {

@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CheckCircle
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Hardware
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsPhone
 import androidx.compose.material.icons.filled.Warning
@@ -112,6 +115,9 @@ fun SettingsScreen(
   onUpdateSettings: ((SonicSettings) -> SonicSettings) -> Unit,
   onResetAll: () -> Unit,
   onOpenPhysicalButtons: () -> Unit = {},
+  onOpenThemeStudio: () -> Unit = {},
+  onOpenAiSettings: () -> Unit = {},
+  onOpenAnalytics: () -> Unit = {},
   recordingCapability: RecordingCapabilityReport? = null,
   isCheckingRecordingCapability: Boolean = false,
   onCheckRecordingCapability: () -> Unit = {},
@@ -232,6 +238,89 @@ fun SettingsScreen(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
+        }
+      }
+    }
+
+    // Studio, Sonic AI & Analytics Quick Entries
+    item {
+      SettingsCard(title = "Sonic AI, Theme Studio & Insights") {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenThemeStudio)
+            .testTag("open_theme_studio_btn")
+        ) {
+          Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(Icons.Default.Palette, contentDescription = null, tint = sonic.callGreen)
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Dynamic Theme Studio & Photo-to-Theme", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "7 presets, custom colors, Island styling, JSON & online themes",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null)
+          }
+        }
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenAiSettings)
+            .testTag("open_ai_settings_btn")
+        ) {
+          Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Sonic AI Assistant & Provider Setup", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "Provider: ${settings.aiProvider.label} • Language: ${settings.aiPreferredLanguage.label}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null)
+          }
+        }
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenAnalytics)
+            .testTag("open_analytics_automation_btn")
+        ) {
+          Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(Icons.Default.Analytics, contentDescription = null, tint = sonic.callGreen)
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Call Analytics, Summaries & Automation", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "Call charts, live call notes, editable reminders & IF/ELSE rules",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null)
+          }
         }
       }
     }
@@ -514,6 +603,12 @@ fun SettingsScreen(
           onCheckedChange = { v -> onUpdateSettings { it.copy(autoRecordAllCalls = v) } },
           testTag = "auto_record_all_switch"
         )
+        SettingSwitchRow(
+          title = "Show Recording Consent Indicator",
+          subtitle = "Displays clear recording notice during active call capture",
+          checked = settings.recordingConsentBanner,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(recordingConsentBanner = v) } }
+        )
         Text("Recording Audio Quality", style = MaterialTheme.typography.bodyLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           RecordingQualityOption.entries.forEach { q ->
@@ -656,6 +751,12 @@ fun SettingsScreen(
           testTag = "floating_call_pill_switch"
         )
         SettingSwitchRow(
+          title = "Compact Dynamic Island by Default",
+          subtitle = "Starts floating Dynamic Island collapsed to minimize screen space; tap to expand",
+          checked = settings.dynamicIslandCompactDefault,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(dynamicIslandCompactDefault = v) } }
+        )
+        SettingSwitchRow(
           title = "Block Background Tap Dismissal",
           subtitle = "Random touches outside buttons cannot dismiss call UI",
           checked = settings.preventBackgroundDismiss,
@@ -672,6 +773,12 @@ fun SettingsScreen(
           subtitle = "Uses accelerometer only while ringing (0% idle battery)",
           checked = settings.flipToSilence,
           onCheckedChange = { v -> onUpdateSettings { it.copy(flipToSilence = v) } }
+        )
+        SettingSwitchRow(
+          title = "Power / Screen-Off Silences Incoming Ring",
+          subtitle = "Silences incoming ringer when screen locks during ringing without ending the call",
+          checked = settings.silenceRingerOnScreenOff,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(silenceRingerOnScreenOff = v) } }
         )
         SettingSwitchRow(
           title = "Smart Call Screening (Silence Unknown)",

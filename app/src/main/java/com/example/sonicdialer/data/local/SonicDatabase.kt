@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
   entities = [
@@ -13,9 +15,11 @@ import androidx.room.TypeConverters
     CallerIdCacheEntity::class,
     CallRecordingEntity::class,
     ContactPreferenceEntity::class,
-    CallReminderEntity::class
+    CallReminderEntity::class,
+    CallNoteSummaryEntity::class,
+    AutomationRuleEntity::class
   ],
-  version = 1,
+  version = 2,
   exportSchema = false
 )
 @TypeConverters(SonicTypeConverters::class)
@@ -26,10 +30,49 @@ abstract class SonicDatabase : RoomDatabase() {
   abstract fun callRecordingDao(): CallRecordingDao
   abstract fun contactPreferenceDao(): ContactPreferenceDao
   abstract fun callReminderDao(): CallReminderDao
+  abstract fun callNoteSummaryDao(): CallNoteSummaryDao
+  abstract fun automationRuleDao(): AutomationRuleDao
 
   companion object {
     @Volatile
     private var INSTANCE: SonicDatabase? = null
+
+    val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `call_notes_summaries` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `callTimestampMillis` INTEGER NOT NULL,
+            `phoneNumber` TEXT NOT NULL,
+            `contactName` TEXT,
+            `userNotes` TEXT NOT NULL,
+            `userTranscript` TEXT NOT NULL,
+            `hasUserConsent` INTEGER NOT NULL,
+            `aiSummaryText` TEXT NOT NULL,
+            `aiKeyPointsJson` TEXT NOT NULL,
+            `createdAt` INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `automation_rules` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `name` TEXT NOT NULL,
+            `triggerType` TEXT NOT NULL,
+            `triggerParam` TEXT NOT NULL,
+            `actionType` TEXT NOT NULL,
+            `actionParam` TEXT NOT NULL,
+            `isEnabled` INTEGER NOT NULL,
+            `lastTriggeredAt` INTEGER NOT NULL,
+            `triggerCount` INTEGER NOT NULL,
+            `createdAt` INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+      }
+    }
 
     fun getInstance(context: Context): SonicDatabase {
       return INSTANCE ?: synchronized(this) {
@@ -38,6 +81,7 @@ abstract class SonicDatabase : RoomDatabase() {
           SonicDatabase::class.java,
           "sonic_dialer.db"
         )
+          .addMigrations(MIGRATION_1_2)
           .build()
           .also { INSTANCE = it }
       }

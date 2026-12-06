@@ -119,9 +119,53 @@ interface CallReminderDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insert(reminder: CallReminderEntity): Long
 
+  @Query(
+    "UPDATE call_reminders SET phoneNumber = :phoneNumber, contactName = :contactName, note = :note, triggerAtMillis = :triggerAtMillis WHERE id = :id"
+  )
+  suspend fun updateReminder(
+    id: Long,
+    phoneNumber: String,
+    contactName: String?,
+    note: String,
+    triggerAtMillis: Long
+  )
+
   @Query("UPDATE call_reminders SET isCompleted = :completed WHERE id = :id")
   suspend fun setCompleted(id: Long, completed: Boolean)
 
   @Query("DELETE FROM call_reminders WHERE id = :id")
+  suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface CallNoteSummaryDao {
+  @Query("SELECT * FROM call_notes_summaries ORDER BY createdAt DESC")
+  fun observeAll(): Flow<List<CallNoteSummaryEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(entry: CallNoteSummaryEntity): Long
+
+  @Query("DELETE FROM call_notes_summaries WHERE id = :id")
+  suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface AutomationRuleDao {
+  @Query("SELECT * FROM automation_rules ORDER BY createdAt DESC")
+  fun observeAll(): Flow<List<AutomationRuleEntity>>
+
+  @Query("SELECT * FROM automation_rules WHERE isEnabled = 1")
+  suspend fun getEnabledRules(): List<AutomationRuleEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(rule: AutomationRuleEntity): Long
+
+  @Query("UPDATE automation_rules SET isEnabled = :enabled WHERE id = :id")
+  suspend fun setEnabled(id: Long, enabled: Boolean)
+
+  @Query("UPDATE automation_rules SET lastTriggeredAt = :triggeredAt, triggerCount = triggerCount + 1 WHERE id = :id")
+  suspend fun markTriggered(id: Long, triggeredAt: Long)
+
+  @Query("DELETE FROM automation_rules WHERE id = :id")
   suspend fun deleteById(id: Long)
 }
