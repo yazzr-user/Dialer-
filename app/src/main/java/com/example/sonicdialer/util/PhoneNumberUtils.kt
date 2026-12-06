@@ -170,4 +170,18 @@ object PhoneNumberUtils {
       String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
     }
   }
+
+  fun formatPlaybackTime(millis: Long): String {
+    val totalSeconds = (millis.coerceAtLeast(0L) / 1000L)
+    return formatCallTimer(totalSeconds)
+  }
+
+  fun formatFileSize(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+      safe < 1024L -> "$safe B"
+      safe < 1024L * 1024L -> "${safe / 1024L} KB"
+      else -> String.format(java.util.Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+    }
+  }
 }

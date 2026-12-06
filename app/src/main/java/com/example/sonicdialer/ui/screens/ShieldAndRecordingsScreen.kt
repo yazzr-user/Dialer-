@@ -67,12 +67,15 @@ import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.CallerIdentity
 import com.example.sonicdialer.data.model.RecordingQualityOption
 import com.example.sonicdialer.data.model.SonicSettings
+import com.example.sonicdialer.telecom.RecordingCapabilityReport
 import com.example.sonicdialer.ui.components.AddBlockRuleDialog
+import com.example.sonicdialer.ui.components.CallRecordingPlayerCard
 import com.example.sonicdialer.ui.components.CallerIdBadge
 import com.example.sonicdialer.ui.viewmodel.PlaybackState
 import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -101,6 +104,15 @@ fun ShieldAndRecordingsScreen(
   onDeleteReminder: (Long) -> Unit,
   onCallNumber: (String) -> Unit,
   onUpdateSettings: ((SonicSettings) -> SonicSettings) -> Unit,
+  onStopPlayback: () -> Unit = {},
+  onSeekRecording: (Int) -> Unit = {},
+  onForwardRecording10s: () -> Unit = {},
+  onBackwardRecording10s: () -> Unit = {},
+  onSelectPlaybackSpeed: (Float) -> Unit = {},
+  onDismissPlaybackError: () -> Unit = {},
+  recordingCapability: RecordingCapabilityReport? = null,
+  isCheckingRecordingCapability: Boolean = false,
+  onCheckRecordingCapability: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -108,6 +120,7 @@ fun ShieldAndRecordingsScreen(
   var selectedTab by remember { mutableIntStateOf(0) }
   var showAddRule by remember { mutableStateOf(false) }
   var renamingRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
+  var deletingRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
   var lookupQuery by remember { mutableStateOf("") }
   var customUrlDraft by remember(settings.externalLookupUrlTemplate) {
     mutableStateOf(settings.externalLookupUrlTemplate)
@@ -282,7 +295,10 @@ fun ShieldAndRecordingsScreen(
       }
 
       1 -> {
-        val totalKb = remember(recordings) { recordings.sumOf { it.fileSizeBytes } / 1024L }
+        val totalBytes = remember(recordings) { recordings.sumOf { it.fileSizeBytes } }
+        val activeRecording = remember(recordings, playbackState.playingId) {
+          recordings.firstOrNull { it.id == playbackState.playingId }
+        }
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
           verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -299,7 +315,7 @@ fun ShieldAndRecordingsScreen(
               Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Call Recording Storage & Quality", style = MaterialTheme.typography.titleMedium)
                 Text(
-                  "${recordings.size} recording(s) • ${totalKb} KB used",
+                  "${recordings.size} recording(s) • ${PhoneNumberUtils.formatFileSize(totalBytes)} used",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -313,11 +329,42 @@ fun ShieldAndRecordingsScreen(
                   }
                 }
                 Text(
-                  "Note: Android 10+ devices may restrict two-way line audio capture unless device/OEM permits it; Sonic Dialer reports capture status honestly during calls.",
+                  "Note: Android 13 devices restrict third-party two-way line audio unless permitted by OEM firmware; Sonic Dialer validates captured audio and warns if silent.",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Button(
+                  onClick = onCheckRecordingCapability,
+                  enabled = !isCheckingRecordingCapability,
+                  colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                  modifier = Modifier.testTag("shield_check_recording_support_btn")
+                ) {
+                  Text(if (isCheckingRecordingCapability) "Checking Audio Capture..." else "Verify Device Recording Audio")
+                }
+                recordingCapability?.let { report ->
+                  Text(
+                    text = "${report.summary}\n${report.technicalReason}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (report.microphoneAudioCaptured || report.voiceCallLineSupported) sonic.callGreen else sonic.warningAmber
+                  )
+                }
               }
+            }
+          }
+
+          if (activeRecording != null) {
+            item(key = "shield_active_player") {
+              CallRecordingPlayerCard(
+                recording = activeRecording,
+                playbackState = playbackState,
+                onTogglePlayPause = { onTogglePlayRecording(activeRecording) },
+                onStop = onStopPlayback,
+                onForward10s = onForwardRecording10s,
+                onBackward10s = onBackwardRecording10s,
+                onSeekTo = onSeekRecording,
+                onSelectSpeed = onSelectPlaybackSpeed,
+                onDismissError = onDismissPlaybackError
+              )
             }
           }
 
@@ -338,6 +385,7 @@ fun ShieldAndRecordingsScreen(
           } else {
             items(recordings, key = { it.id }) { rec ->
               val isThisPlaying = playbackState.playingId == rec.id
+              val fileExists = remember(rec.filePath) { File(rec.filePath).exists() }
               val dateText = remember(rec.createdAt) {
                 SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(rec.createdAt))
               }
@@ -346,7 +394,13 @@ fun ShieldAndRecordingsScreen(
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                   .fillMaxWidth()
-                  .border(1.dp, sonic.dividerSubtle, RoundedCornerShape(16.dp))
+                  .border(
+                    width = if (isThisPlaying) 1.5.dp else 1.dp,
+                    color = if (isThisPlaying) sonic.callGreen else sonic.dividerSubtle,
+                    shape = RoundedCornerShape(16.dp)
+                  )
+                  .clickable { onTogglePlayRecording(rec) }
+                  .testTag("recording_item_${rec.id}")
               ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                   Row(verticalAlignment = Alignment.CenterVertically) {
@@ -354,20 +408,33 @@ fun ShieldAndRecordingsScreen(
                       Icon(
                         imageVector = if (isThisPlaying && playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = "Play or pause recording",
-                        tint = sonic.callGreen
+                        tint = if (fileExists) sonic.callGreen else sonic.warningAmber
                       )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                       Text(
-                        rec.contactName?.takeIf { it.isNotBlank() } ?: rec.fileName,
+                        rec.contactName?.takeIf { it.isNotBlank() } ?: rec.phoneNumber,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                       )
                       Text(
-                        "$dateText • ${PhoneNumberUtils.formatDuration(rec.durationMs / 1000L)} • ${rec.audioSourceInfo}",
+                        buildString {
+                          append("$dateText • ${PhoneNumberUtils.formatPlaybackTime(rec.durationMs)}")
+                          append(" • ${PhoneNumberUtils.formatFileSize(rec.fileSizeBytes)}")
+                          if (!fileExists) append(" • File missing")
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (fileExists) MaterialTheme.colorScheme.onSurfaceVariant else sonic.declineRed,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                      Text(
+                        "${rec.fileName} • ${rec.audioSourceInfo}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                       )
                     }
                     IconButton(onClick = { renamingRecording = rec }) {
@@ -382,7 +449,7 @@ fun ShieldAndRecordingsScreen(
                     }) {
                       Icon(Icons.Default.Share, contentDescription = "Export recording")
                     }
-                    IconButton(onClick = { onDeleteRecording(rec) }) {
+                    IconButton(onClick = { deletingRecording = rec }) {
                       Icon(Icons.Default.Delete, contentDescription = "Delete recording", tint = sonic.declineRed)
                     }
                   }
@@ -619,6 +686,31 @@ fun ShieldAndRecordingsScreen(
       },
       dismissButton = {
         TextButton(onClick = { renamingRecording = null }) { Text("Cancel") }
+      }
+    )
+  }
+
+  deletingRecording?.let { target ->
+    AlertDialog(
+      onDismissRequest = { deletingRecording = null },
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text("Delete Recording?") },
+      text = {
+        Text("Permanently delete \"${target.fileName}\" (${PhoneNumberUtils.formatFileSize(target.fileSizeBytes)}) from this device?")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeleteRecording(target)
+            deletingRecording = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = sonic.declineRed)
+        ) {
+          Text("Delete", color = Color.White)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingRecording = null }) { Text("Cancel") }
       }
     )
   }

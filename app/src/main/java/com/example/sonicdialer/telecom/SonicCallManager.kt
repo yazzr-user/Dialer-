@@ -489,7 +489,9 @@ class SonicCallManager(
     val shouldRecord = settings.autoRecordAllCalls || pref?.autoRecordAllowed == true
     if (shouldRecord && recordingManager.hasRecordPermission()) {
       autoRecordTriggeredForCallIds.add(callId)
-      recordingManager.startRecording(number, name, settings.recordingQuality)
+      if (recordingManager.startRecording(number, name, settings.recordingQuality)) {
+        updateServiceNotification()
+      }
     }
   }
 
@@ -741,9 +743,12 @@ class SonicCallManager(
     }
     if (recordingManager.state.value.isRecording) {
       recordingManager.stopRecording()
+      updateServiceNotification()
     } else {
       val primary = _sessionState.value.primaryCall ?: return
-      recordingManager.startRecording(primary.number, primary.identity.displayName, quality)
+      if (recordingManager.startRecording(primary.number, primary.identity.displayName, quality)) {
+        updateServiceNotification()
+      }
     }
   }
 
@@ -914,7 +919,13 @@ class SonicCallManager(
       fullScreenIntentEnabled = fullScreenIntentEnabled
     )
     val fgsOk = runCatching {
-      val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (recordingManager.state.value.isRecording && recordingManager.hasRecordPermission()) {
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else {
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        }
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
       } else {
         0

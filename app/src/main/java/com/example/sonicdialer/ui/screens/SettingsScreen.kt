@@ -95,6 +95,7 @@ import com.example.sonicdialer.data.model.SonicThemeMode
 import com.example.sonicdialer.data.model.VibrationPatternOption
 import com.example.sonicdialer.telecom.CallNotificationHelper
 import com.example.sonicdialer.telecom.NotificationDiagnostics
+import com.example.sonicdialer.telecom.RecordingCapabilityReport
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.ui.components.ContactAvatar
 import com.example.ui.theme.LocalSonicColors
@@ -111,6 +112,9 @@ fun SettingsScreen(
   onUpdateSettings: ((SonicSettings) -> SonicSettings) -> Unit,
   onResetAll: () -> Unit,
   onOpenPhysicalButtons: () -> Unit = {},
+  recordingCapability: RecordingCapabilityReport? = null,
+  isCheckingRecordingCapability: Boolean = false,
+  onCheckRecordingCapability: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -527,13 +531,42 @@ fun SettingsScreen(
           onAction = { singlePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
           testTag = "recording_mic_permission_btn"
         )
+        OutlinedButton(
+          onClick = onCheckRecordingCapability,
+          enabled = !isCheckingRecordingCapability,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("check_recording_capability_btn")
+        ) {
+          Text(if (isCheckingRecordingCapability) "Testing Audio Capture..." else "Test Device Recording Capability")
+        }
+        recordingCapability?.let { report ->
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = report.summary,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (report.microphoneAudioCaptured || report.voiceCallLineSupported) sonic.callGreen else sonic.warningAmber
+              )
+              Text(
+                text = report.technicalReason,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+        }
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           Icon(Icons.Default.FiberManualRecord, contentDescription = null, tint = sonic.declineRed, modifier = Modifier.size(14.dp))
           Text(
-            "Saved only in app-private storage (never uploaded). Recent recordings appear in Recents & Shield -> Recordings. Check local call recording consent laws; Android 13 OEMs may block remote-party line audio.",
+            "Saved only in app-private storage (never uploaded) and preserved across updates. Recent recordings appear in Recents & Shield -> Recordings. Check local call recording consent laws.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )

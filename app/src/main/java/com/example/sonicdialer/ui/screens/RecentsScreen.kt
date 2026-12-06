@@ -77,6 +77,7 @@ import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SpamStatus
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.ui.components.AddEditContactDialog
+import com.example.sonicdialer.ui.components.CallRecordingPlayerCard
 import com.example.sonicdialer.ui.components.CallerIdBadge
 import com.example.sonicdialer.ui.components.ContactAvatar
 import com.example.sonicdialer.ui.components.ScheduleReminderDialog
@@ -85,6 +86,7 @@ import com.example.sonicdialer.ui.viewmodel.PlaybackState
 import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,6 +116,12 @@ fun RecentsScreen(
   onTogglePlayRecording: (CallRecordingEntity) -> Unit = {},
   onRenameRecording: (CallRecordingEntity, String) -> Unit = { _, _ -> },
   onDeleteRecording: (CallRecordingEntity) -> Unit = {},
+  onStopPlayback: () -> Unit = {},
+  onSeekRecording: (Int) -> Unit = {},
+  onForwardRecording10s: () -> Unit = {},
+  onBackwardRecording10s: () -> Unit = {},
+  onSelectPlaybackSpeed: (Float) -> Unit = {},
+  onDismissPlaybackError: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -125,6 +133,7 @@ fun RecentsScreen(
   var simChooserNumber by remember { mutableStateOf<String?>(null) }
   var detailTarget by remember { mutableStateOf<CallLogItem?>(null) }
   var renamingRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
+  var deletingRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
 
   LaunchedEffect(pendingDetailNumber, callLogs) {
     val num = pendingDetailNumber?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -291,6 +300,7 @@ fun RecentsScreen(
         }
 
         if (recordings.isNotEmpty()) {
+          val activeRecording = recordings.firstOrNull { it.id == playbackState.playingId }
           item {
             Spacer(Modifier.height(10.dp))
             Row(
@@ -306,8 +316,24 @@ fun RecentsScreen(
               )
             }
           }
+          if (activeRecording != null) {
+            item(key = "recents_active_player") {
+              CallRecordingPlayerCard(
+                recording = activeRecording,
+                playbackState = playbackState,
+                onTogglePlayPause = { onTogglePlayRecording(activeRecording) },
+                onStop = onStopPlayback,
+                onForward10s = onForwardRecording10s,
+                onBackward10s = onBackwardRecording10s,
+                onSeekTo = onSeekRecording,
+                onSelectSpeed = onSelectPlaybackSpeed,
+                onDismissError = onDismissPlaybackError
+              )
+            }
+          }
           items(recordings.take(20), key = { "rec_${it.id}" }) { rec ->
             val isThisPlaying = playbackState.playingId == rec.id
+            val fileExists = remember(rec.filePath) { File(rec.filePath).exists() }
             val recDateText = remember(rec.createdAt) {
               SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(rec.createdAt))
             }
@@ -316,7 +342,12 @@ fun RecentsScreen(
               color = MaterialTheme.colorScheme.surface,
               modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, sonic.dividerSubtle.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                .border(
+                  width = if (isThisPlaying) 1.5.dp else 1.dp,
+                  color = if (isThisPlaying) sonic.callGreen else sonic.dividerSubtle.copy(alpha = 0.7f),
+                  shape = RoundedCornerShape(16.dp)
+                )
+                .clickable { onTogglePlayRecording(rec) }
             ) {
               Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -324,7 +355,7 @@ fun RecentsScreen(
                     Icon(
                       imageVector = if (isThisPlaying && playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                       contentDescription = "Play or pause recording",
-                      tint = sonic.callGreen
+                      tint = if (fileExists) sonic.callGreen else sonic.warningAmber
                     )
                   }
                   Column(modifier = Modifier.weight(1f)) {
@@ -335,9 +366,13 @@ fun RecentsScreen(
                       overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                      text = "$recDateText • ${PhoneNumberUtils.formatDuration(rec.durationMs / 1000L)} • ${rec.fileName}",
+                      text = buildString {
+                        append("$recDateText • ${PhoneNumberUtils.formatPlaybackTime(rec.durationMs)}")
+                        append(" • ${PhoneNumberUtils.formatFileSize(rec.fileSizeBytes)}")
+                        if (!fileExists) append(" • File missing")
+                      },
                       style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      color = if (fileExists) MaterialTheme.colorScheme.onSurfaceVariant else sonic.declineRed,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis
                     )
@@ -354,7 +389,7 @@ fun RecentsScreen(
                   }) {
                     Icon(Icons.Default.Share, contentDescription = "Share recording")
                   }
-                  IconButton(onClick = { onDeleteRecording(rec) }) {
+                  IconButton(onClick = { deletingRecording = rec }) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete recording", tint = sonic.declineRed)
                   }
                 }
@@ -519,6 +554,31 @@ fun RecentsScreen(
       },
       dismissButton = {
         TextButton(onClick = { renamingRecording = null }) { Text("Cancel") }
+      }
+    )
+  }
+
+  deletingRecording?.let { target ->
+    AlertDialog(
+      onDismissRequest = { deletingRecording = null },
+      containerColor = MaterialTheme.colorScheme.surface,
+      title = { Text("Delete Recording?") },
+      text = {
+        Text("Permanently delete \"${target.fileName}\" (${PhoneNumberUtils.formatFileSize(target.fileSizeBytes)}) from this device?")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeleteRecording(target)
+            deletingRecording = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = sonic.declineRed)
+        ) {
+          Text("Delete", color = Color.White)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingRecording = null }) { Text("Cancel") }
       }
     )
   }

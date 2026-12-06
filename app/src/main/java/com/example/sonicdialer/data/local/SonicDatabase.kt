@@ -38,7 +38,6 @@ abstract class SonicDatabase : RoomDatabase() {
           SonicDatabase::class.java,
           "sonic_dialer.db"
         )
-          .fallbackToDestructiveMigration(dropAllTables = true)
           .build()
           .also { INSTANCE = it }
       }

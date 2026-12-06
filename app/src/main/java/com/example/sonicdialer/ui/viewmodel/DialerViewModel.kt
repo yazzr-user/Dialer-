@@ -1,7 +1,6 @@
 package com.example.sonicdialer.ui.viewmodel
 
 import android.app.Application
-import android.media.MediaPlayer
 import android.provider.ContactsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,12 +11,12 @@ import com.example.sonicdialer.data.local.CallReminderEntity
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
 import com.example.sonicdialer.data.local.SpamReportEntity
 import com.example.sonicdialer.data.model.BlockRuleType
+import com.example.sonicdialer.data.model.ButtonPressType
 import com.example.sonicdialer.data.model.CallLogFilter
 import com.example.sonicdialer.data.model.CallLogItem
 import com.example.sonicdialer.data.model.CallerIdentity
 import com.example.sonicdialer.data.model.ContactItem
 import com.example.sonicdialer.data.model.DualSimMode
-import com.example.sonicdialer.data.model.ButtonPressType
 import com.example.sonicdialer.data.model.PhysicalButton
 import com.example.sonicdialer.data.model.PhysicalButtonAction
 import com.example.sonicdialer.data.model.SimAccountInfo
@@ -28,6 +27,10 @@ import com.example.sonicdialer.telecom.CallReminderReceiver
 import com.example.sonicdialer.telecom.PhysicalButtonController
 import com.example.sonicdialer.telecom.PhysicalButtonEventResult
 import com.example.sonicdialer.telecom.PlaceCallResult
+import com.example.sonicdialer.telecom.PlaybackMath
+import com.example.sonicdialer.telecom.PlayerSnapshot
+import com.example.sonicdialer.telecom.RecordingCapabilityReport
+import com.example.sonicdialer.telecom.RecordingPlayerController
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.util.PhoneNumberUtils
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +49,10 @@ data class PlaybackState(
   val playingId: Long? = null,
   val isPlaying: Boolean = false,
   val positionMs: Int = 0,
-  val durationMs: Int = 0
+  val durationMs: Int = 0,
+  val playbackSpeed: Float = 1.0f,
+  val isSpeedSupported: Boolean = true,
+  val errorMessage: String? = null
 )
 
 class DialerViewModel(application: Application) : AndroidViewModel(application) {
@@ -118,8 +124,17 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   private val _lastButtonTestResult = MutableStateFlow<PhysicalButtonEventResult?>(null)
   val lastButtonTestResult: StateFlow<PhysicalButtonEventResult?> = _lastButtonTestResult.asStateFlow()
 
-  private var mediaPlayer: MediaPlayer? = null
+  private val _recordingCapability = MutableStateFlow<RecordingCapabilityReport?>(null)
+  val recordingCapability: StateFlow<RecordingCapabilityReport?> = _recordingCapability.asStateFlow()
+
+  private val _isCheckingRecordingCapability = MutableStateFlow(false)
+  val isCheckingRecordingCapability: StateFlow<Boolean> = _isCheckingRecordingCapability.asStateFlow()
+
   private var playbackJob: Job? = null
+  private val playerController = RecordingPlayerController(
+    onSnapshotChanged = { snap -> applyPlayerSnapshot(snap) },
+    onCompleted = { stopProgressTicker() }
+  )
 
   val blockRules: StateFlow<List<BlockedRuleEntity>> = container.spamBlockRepository.rulesFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -477,57 +492,77 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun togglePlayRecording(recording: CallRecordingEntity) {
-    val current = _playbackState.value
-    if (current.playingId == recording.id && current.isPlaying) {
-      runCatching { mediaPlayer?.pause() }
-      _playbackState.value = current.copy(isPlaying = false)
-      return
+    val snap = playerController.togglePlayPause(recording)
+    if (snap.isPlaying) {
+      startProgressTicker()
+    } else {
+      stopProgressTicker()
     }
-    if (current.playingId == recording.id && !current.isPlaying && mediaPlayer != null) {
-      runCatching { mediaPlayer?.start() }
-      _playbackState.value = current.copy(isPlaying = true)
-      return
+  }
+
+  fun seekRecordingTo(positionMs: Int) {
+    playerController.seekTo(positionMs)
+  }
+
+  fun forwardRecording10s() {
+    playerController.seekBy(PlaybackMath.SEEK_STEP_MS)
+  }
+
+  fun backwardRecording10s() {
+    playerController.seekBy(-PlaybackMath.SEEK_STEP_MS)
+  }
+
+  fun setRecordingPlaybackSpeed(speed: Float) {
+    playerController.setSpeed(speed)
+  }
+
+  fun clearPlaybackError() {
+    _playbackState.value = _playbackState.value.copy(errorMessage = null)
+  }
+
+  fun stopPlayback() {
+    stopProgressTicker()
+    playerController.stop()
+  }
+
+  fun checkRecordingCapability() {
+    if (_isCheckingRecordingCapability.value) return
+    viewModelScope.launch {
+      _isCheckingRecordingCapability.value = true
+      _recordingCapability.value = container.callRecordingManager.runCapabilityDiagnostics()
+      _isCheckingRecordingCapability.value = false
     }
-    stopPlayback()
-    val player = MediaPlayer()
-    val ok = runCatching {
-      player.setDataSource(recording.filePath)
-      player.prepare()
-      player.start()
-      true
-    }.getOrDefault(false)
-    if (!ok) {
-      runCatching { player.release() }
-      return
-    }
-    mediaPlayer = player
-    player.setOnCompletionListener {
-      stopPlayback()
-    }
-    _playbackState.value = PlaybackState(
-      playingId = recording.id,
-      isPlaying = true,
-      positionMs = 0,
-      durationMs = player.duration.coerceAtLeast(0)
-    )
+  }
+
+  private fun startProgressTicker() {
+    if (playbackJob?.isActive == true) return
     playbackJob = viewModelScope.launch {
-      while (mediaPlayer != null) {
-        val pos = runCatching { mediaPlayer?.currentPosition ?: 0 }.getOrDefault(0)
-        _playbackState.value = _playbackState.value.copy(positionMs = pos)
-        delay(250L)
+      while (true) {
+        val snap = playerController.pollProgress()
+        if (snap != null) {
+          applyPlayerSnapshot(snap)
+        }
+        if (!_playbackState.value.isPlaying) break
+        delay(150L)
       }
     }
   }
 
-  fun stopPlayback() {
+  private fun stopProgressTicker() {
     playbackJob?.cancel()
     playbackJob = null
-    runCatching {
-      mediaPlayer?.stop()
-      mediaPlayer?.release()
-    }
-    mediaPlayer = null
-    _playbackState.value = PlaybackState()
+  }
+
+  private fun applyPlayerSnapshot(snap: PlayerSnapshot) {
+    _playbackState.value = PlaybackState(
+      playingId = snap.playingId,
+      isPlaying = snap.isPlaying,
+      positionMs = snap.positionMs,
+      durationMs = snap.durationMs,
+      playbackSpeed = snap.playbackSpeed,
+      isSpeedSupported = snap.isSpeedSupported,
+      errorMessage = snap.errorMessage
+    )
   }
 
   fun renameRecording(recording: CallRecordingEntity, newName: String) {
@@ -560,7 +595,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   override fun onCleared() {
-    stopPlayback()
+    stopProgressTicker()
+    playerController.release()
     super.onCleared()
   }
 }

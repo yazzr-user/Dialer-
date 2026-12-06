@@ -133,6 +133,8 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
   val requestedRoute by viewModel.requestedRoute.collectAsStateWithLifecycle()
   val pendingDetailNumber by viewModel.pendingDetailNumber.collectAsStateWithLifecycle()
   val lastButtonTestResult by viewModel.lastButtonTestResult.collectAsStateWithLifecycle()
+  val recordingCapability by viewModel.recordingCapability.collectAsStateWithLifecycle()
+  val isCheckingRecordingCapability by viewModel.isCheckingRecordingCapability.collectAsStateWithLifecycle()
 
   var dismissDefaultBanner by remember { mutableStateOf(false) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -394,7 +396,13 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                 playbackState = playbackState,
                 onTogglePlayRecording = viewModel::togglePlayRecording,
                 onRenameRecording = viewModel::renameRecording,
-                onDeleteRecording = viewModel::deleteRecording
+                onDeleteRecording = viewModel::deleteRecording,
+                onStopPlayback = viewModel::stopPlayback,
+                onSeekRecording = viewModel::seekRecordingTo,
+                onForwardRecording10s = viewModel::forwardRecording10s,
+                onBackwardRecording10s = viewModel::backwardRecording10s,
+                onSelectPlaybackSpeed = viewModel::setRecordingPlaybackSpeed,
+                onDismissPlaybackError = viewModel::clearPlaybackError
               )
             }
 
@@ -446,7 +454,16 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                 onCompleteReminder = viewModel::completeReminder,
                 onDeleteReminder = viewModel::deleteReminder,
                 onCallNumber = { num -> viewModel.placeCall(num) },
-                onUpdateSettings = viewModel::updateSettings
+                onUpdateSettings = viewModel::updateSettings,
+                onStopPlayback = viewModel::stopPlayback,
+                onSeekRecording = viewModel::seekRecordingTo,
+                onForwardRecording10s = viewModel::forwardRecording10s,
+                onBackwardRecording10s = viewModel::backwardRecording10s,
+                onSelectPlaybackSpeed = viewModel::setRecordingPlaybackSpeed,
+                onDismissPlaybackError = viewModel::clearPlaybackError,
+                recordingCapability = recordingCapability,
+                isCheckingRecordingCapability = isCheckingRecordingCapability,
+                onCheckRecordingCapability = viewModel::checkRecordingCapability
               )
             }
 
@@ -470,7 +487,10 @@ fun SonicDialerApp(viewModel: DialerViewModel) {
                   navController.navigate(SonicRoutes.PHYSICAL_BUTTONS) {
                     launchSingleTop = true
                   }
-                }
+                },
+                recordingCapability = recordingCapability,
+                isCheckingRecordingCapability = isCheckingRecordingCapability,
+                onCheckRecordingCapability = viewModel::checkRecordingCapability
               )
             }
 

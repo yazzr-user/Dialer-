@@ -3,19 +3,24 @@ package com.example.sonicdialer.telecom
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.sonicdialer.data.local.CallRecordingEntity
 import com.example.sonicdialer.data.model.RecordingQualityOption
 import com.example.sonicdialer.data.repository.CallRecordingRepository
+import com.example.sonicdialer.util.PhoneNumberUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -26,8 +31,112 @@ data class RecordingState(
   val isSupported: Boolean = true,
   val statusMessage: String? = null,
   val elapsedSeconds: Long = 0L,
-  val currentSourceLabel: String = ""
+  val currentSourceLabel: String = "",
+  val peakAmplitude: Int = 0,
+  val isAudioSignalDetected: Boolean = false
 )
+
+data class RecordingCapabilityReport(
+  val hasMicPermission: Boolean,
+  val androidApiLevel: Int,
+  val deviceLabel: String,
+  val voiceCallLineSupported: Boolean,
+  val microphoneCaptureTested: Boolean = false,
+  val microphoneAudioCaptured: Boolean = false,
+  val summary: String,
+  val technicalReason: String
+)
+
+data class RecordingValidationResult(
+  val isValid: Boolean,
+  val playableDurationMs: Long,
+  val fileSizeBytes: Long,
+  val isSilent: Boolean,
+  val reason: String
+)
+
+object RecordingAudioValidator {
+  const val MIN_VALID_AUDIO_BYTES = 1024L
+  const val SILENT_DURATION_THRESHOLD_MS = 2500L
+
+  fun evaluateCapturedRecording(
+    fileExists: Boolean,
+    fileSizeBytes: Long,
+    hasAudioTrack: Boolean,
+    extractedDurationMs: Long,
+    recordedDurationMs: Long,
+    peakAmplitude: Int,
+    wasMicMuted: Boolean = false
+  ): RecordingValidationResult {
+    if (!fileExists || fileSizeBytes <= 0L) {
+      return RecordingValidationResult(
+        isValid = false,
+        playableDurationMs = 0L,
+        fileSizeBytes = 0L,
+        isSilent = true,
+        reason = "Recording failed: no audio file was created."
+      )
+    }
+    if (fileSizeBytes < MIN_VALID_AUDIO_BYTES) {
+      return RecordingValidationResult(
+        isValid = false,
+        playableDurationMs = 0L,
+        fileSizeBytes = fileSizeBytes,
+        isSilent = true,
+        reason = "Recording failed: captured file is empty ($fileSizeBytes bytes) — OS/OEM blocked call audio capture."
+      )
+    }
+    val effectiveDuration = if (extractedDurationMs > 0L) extractedDurationMs else recordedDurationMs
+    if (!hasAudioTrack || effectiveDuration <= 0L) {
+      return RecordingValidationResult(
+        isValid = false,
+        playableDurationMs = 0L,
+        fileSizeBytes = fileSizeBytes,
+        isSilent = true,
+        reason = "Recording failed: saved file has no playable audio track."
+      )
+    }
+    val silent = peakAmplitude <= 0 && recordedDurationMs >= SILENT_DURATION_THRESHOLD_MS
+    if (silent) {
+      val reason = if (wasMicMuted) {
+        "Recording discarded: microphone was muted, resulting in silent audio."
+      } else {
+        "Recording discarded: zero audio amplitude captured. Android 13 / Realme OS blocks third-party two-way call audio; enable Speaker to capture via mic."
+      }
+      return RecordingValidationResult(
+        isValid = false,
+        playableDurationMs = effectiveDuration,
+        fileSizeBytes = fileSizeBytes,
+        isSilent = true,
+        reason = reason
+      )
+    }
+    return RecordingValidationResult(
+      isValid = true,
+      playableDurationMs = effectiveDuration,
+      fileSizeBytes = fileSizeBytes,
+      isSilent = false,
+      reason = "Audio verified (${PhoneNumberUtils.formatFileSize(fileSizeBytes)})"
+    )
+  }
+
+  fun inspectSavedFile(file: File): Pair<Boolean, Long> {
+    if (!file.exists() || file.length() < MIN_VALID_AUDIO_BYTES) return false to 0L
+    val retriever = MediaMetadataRetriever()
+    return try {
+      retriever.setDataSource(file.absolutePath)
+      val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+      val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+      val durationMs = durationStr?.toLongOrNull() ?: 0L
+      val ok = (hasAudio == null || hasAudio.equals("yes", ignoreCase = true)) && durationMs > 0L
+      ok to durationMs
+    } catch (_: Throwable) {
+      false to 0L
+    } finally {
+      runCatching { retriever.release() }
+    }
+  }
+}
 
 class CallRecordingManager(
   private val context: Context,
@@ -41,6 +150,8 @@ class CallRecordingManager(
   private var activeSourceLabel: String = ""
   private var activeQualityLabel: String = ""
   private var startedAtMillis: Long = 0L
+  private var peakAmplitudeObserved: Int = 0
+  private var sawMicMutedDuringCall: Boolean = false
 
   private val _state = MutableStateFlow(RecordingState())
   val state: StateFlow<RecordingState> = _state.asStateFlow()
@@ -59,21 +170,27 @@ class CallRecordingManager(
       _state.value = RecordingState(
         isRecording = false,
         isSupported = false,
-        statusMessage = "Microphone permission is required for call recording."
+        statusMessage = "Microphone permission (RECORD_AUDIO) is required for call recording."
       )
       return false
     }
+
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val micMuted = audioManager?.isMicrophoneMute == true
+    sawMicMutedDuringCall = micMuted
 
     val dir = recordingRepository.getRecordingsDir()
     val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val safeTarget = (contactName ?: phoneNumber).replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24)
     val file = File(dir, "Call_${safeTarget}_$stamp.m4a")
 
-    // Try VOICE_COMMUNICATION / VOICE_RECOGNITION / MIC cleanly without crashing on OEM locks
+    // Prefer VOICE_CALL when an OEM/ROM grants it; otherwise use MIC (which captures local voice + speaker audio),
+    // then VOICE_RECOGNITION and VOICE_COMMUNICATION.
     val sources = listOf(
-      MediaRecorder.AudioSource.VOICE_COMMUNICATION to "Voice Communication",
-      MediaRecorder.AudioSource.VOICE_RECOGNITION to "Voice Recognition",
-      MediaRecorder.AudioSource.MIC to "Device Microphone"
+      MediaRecorder.AudioSource.VOICE_CALL to "Two-Way Voice Line",
+      MediaRecorder.AudioSource.MIC to "Device Microphone",
+      MediaRecorder.AudioSource.VOICE_RECOGNITION to "Voice Recognition Mic",
+      MediaRecorder.AudioSource.VOICE_COMMUNICATION to "Voice Communication"
     )
 
     for ((audioSource, label) in sources) {
@@ -82,6 +199,7 @@ class CallRecordingManager(
         instance.setAudioSource(audioSource)
         instance.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
         instance.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+        instance.setAudioChannels(1)
         instance.setAudioEncodingBitRate(quality.bitRate)
         instance.setAudioSamplingRate(quality.sampleRate)
         instance.setOutputFile(file.absolutePath)
@@ -100,11 +218,23 @@ class CallRecordingManager(
         activeSourceLabel = label
         activeQualityLabel = quality.label
         startedAtMillis = System.currentTimeMillis()
+        peakAmplitudeObserved = 0
+        runCatching { instance.maxAmplitude } // baseline prime
+
+        val msg = when {
+          micMuted -> "Mic is muted — unmute to capture voice ($label)"
+          audioSource == MediaRecorder.AudioSource.VOICE_CALL ->
+            "Recording two-way voice line"
+          else ->
+            "Recording via $label (Android 13 restricts direct remote line audio; use Speaker for caller voice)"
+        }
         _state.value = RecordingState(
           isRecording = true,
           isSupported = true,
-          statusMessage = "Recording via $label (system two-way voice capture depends on device/Android OS)",
-          currentSourceLabel = label
+          statusMessage = msg,
+          currentSourceLabel = label,
+          peakAmplitude = 0,
+          isAudioSignalDetected = false
         )
         CallNotificationHelper.showRecordingNotification(context, contactName ?: phoneNumber)
         return true
@@ -115,7 +245,7 @@ class CallRecordingManager(
     _state.value = RecordingState(
       isRecording = false,
       isSupported = false,
-      statusMessage = "Call recording is unavailable on this device or blocked by active audio policy."
+      statusMessage = "Call recording failed: this Android 13 / OEM audio policy blocked all recording sources."
     )
     return false
   }
@@ -126,48 +256,193 @@ class CallRecordingManager(
       return
     }
     val file = activeFile
-    val durationMs = (System.currentTimeMillis() - startedAtMillis).coerceAtLeast(0L)
-    runCatching {
-      active.stop()
-    }
-    runCatching {
-      active.release()
-    }
+    val recordedDurationMs = (System.currentTimeMillis() - startedAtMillis).coerceAtLeast(0L)
+    val finalAmp = runCatching { active.maxAmplitude }.getOrDefault(0)
+    peakAmplitudeObserved = maxOf(peakAmplitudeObserved, finalAmp)
+
+    runCatching { active.stop() }
+    runCatching { active.release() }
     recorder = null
     activeFile = null
     CallNotificationHelper.cancelRecordingNotification(context)
 
+    if (file == null) {
+      _state.value = RecordingState(
+        isRecording = false,
+        isSupported = true,
+        statusMessage = "Recording stopped (no output file)"
+      )
+      return
+    }
+
+    val (hasAudioTrack, extractedDurationMs) = RecordingAudioValidator.inspectSavedFile(file)
+    val validation = RecordingAudioValidator.evaluateCapturedRecording(
+      fileExists = file.exists(),
+      fileSizeBytes = file.length(),
+      hasAudioTrack = hasAudioTrack,
+      extractedDurationMs = extractedDurationMs,
+      recordedDurationMs = recordedDurationMs,
+      peakAmplitude = peakAmplitudeObserved,
+      wasMicMuted = sawMicMutedDuringCall
+    )
+
+    if (!validation.isValid) {
+      runCatching { file.delete() }
+      _state.value = RecordingState(
+        isRecording = false,
+        isSupported = false,
+        statusMessage = validation.reason
+      )
+      return
+    }
+
+    val finalDurationMs = validation.playableDurationMs
     _state.value = RecordingState(
       isRecording = false,
       isSupported = true,
-      statusMessage = if (file != null && file.exists() && file.length() > 0) {
-        "Recording saved"
-      } else {
-        "Recording stopped (no audio captured)"
-      }
+      statusMessage = "Saved (${PhoneNumberUtils.formatFileSize(validation.fileSizeBytes)}) • $activeSourceLabel",
+      peakAmplitude = peakAmplitudeObserved,
+      isAudioSignalDetected = peakAmplitudeObserved > 0
     )
 
-    if (file != null && file.exists() && file.length() > 0) {
-      val entity = CallRecordingEntity(
-        phoneNumber = activeNumber,
-        contactName = activeContactName,
-        filePath = file.absolutePath,
-        fileName = file.name,
-        durationMs = durationMs,
-        fileSizeBytes = file.length(),
-        audioSourceInfo = activeSourceLabel,
-        qualityLabel = activeQualityLabel
-      )
-      scope.launch {
-        recordingRepository.saveRecording(entity)
-      }
+    val entity = CallRecordingEntity(
+      phoneNumber = activeNumber,
+      contactName = activeContactName,
+      filePath = file.absolutePath,
+      fileName = file.name,
+      durationMs = finalDurationMs,
+      fileSizeBytes = validation.fileSizeBytes,
+      audioSourceInfo = activeSourceLabel,
+      qualityLabel = activeQualityLabel
+    )
+    scope.launch {
+      recordingRepository.saveRecording(entity)
     }
   }
 
   fun tickElapsedIfRecording() {
-    if (_state.value.isRecording) {
-      val secs = ((System.currentTimeMillis() - startedAtMillis) / 1000L).coerceAtLeast(0L)
-      _state.value = _state.value.copy(elapsedSeconds = secs)
+    if (!_state.value.isRecording) return
+    val secs = ((System.currentTimeMillis() - startedAtMillis) / 1000L).coerceAtLeast(0L)
+    val amp = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+    if (amp > peakAmplitudeObserved) {
+      peakAmplitudeObserved = amp
+    }
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val micMuted = audioManager?.isMicrophoneMute == true
+    if (micMuted) sawMicMutedDuringCall = true
+
+    val signalDetected = peakAmplitudeObserved > 0
+    val updatedMessage = when {
+      micMuted -> "Mic muted — audio capture silent"
+      secs >= 3L && !signalDetected ->
+        "No audio detected ($activeSourceLabel) — Android 13/OEM may block in-call mic; enable Speaker"
+      signalDetected -> "Capturing audio via $activeSourceLabel"
+      else -> _state.value.statusMessage
+    }
+
+    _state.value = _state.value.copy(
+      elapsedSeconds = secs,
+      peakAmplitude = peakAmplitudeObserved,
+      isAudioSignalDetected = signalDetected,
+      statusMessage = updatedMessage
+    )
+  }
+
+  suspend fun runCapabilityDiagnostics(): RecordingCapabilityReport = withContext(Dispatchers.IO) {
+    val micGranted = hasRecordPermission()
+    val device = "${Build.MANUFACTURER} ${Build.MODEL}"
+    if (!micGranted) {
+      return@withContext RecordingCapabilityReport(
+        hasMicPermission = false,
+        androidApiLevel = Build.VERSION.SDK_INT,
+        deviceLabel = device,
+        voiceCallLineSupported = false,
+        microphoneCaptureTested = false,
+        microphoneAudioCaptured = false,
+        summary = "Microphone permission not granted",
+        technicalReason = "Grant RECORD_AUDIO permission so Sonic Dialer can capture call audio where permitted."
+      )
+    }
+
+    val voiceCallSupported = probeAudioSourceQuick(MediaRecorder.AudioSource.VOICE_CALL)
+    val testFile = File(context.cacheDir, "sonic_probe_${System.currentTimeMillis()}.m4a")
+    var micTestSucceeded = false
+    var micPeak = 0
+
+    val probeRecorder = createRecorder()
+    try {
+      probeRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+      probeRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+      probeRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+      probeRecorder.setAudioChannels(1)
+      probeRecorder.setAudioEncodingBitRate(64_000)
+      probeRecorder.setAudioSamplingRate(16_000)
+      probeRecorder.setOutputFile(testFile.absolutePath)
+      probeRecorder.prepare()
+      probeRecorder.start()
+      runCatching { probeRecorder.maxAmplitude }
+      repeat(5) {
+        delay(120L)
+        val a = runCatching { probeRecorder.maxAmplitude }.getOrDefault(0)
+        if (a > micPeak) micPeak = a
+      }
+      runCatching { probeRecorder.stop() }
+      val (hasTrack, durMs) = RecordingAudioValidator.inspectSavedFile(testFile)
+      micTestSucceeded = hasTrack && durMs > 0L && testFile.length() >= RecordingAudioValidator.MIN_VALID_AUDIO_BYTES
+    } catch (_: Throwable) {
+      micTestSucceeded = false
+    } finally {
+      runCatching { probeRecorder.release() }
+      runCatching { testFile.delete() }
+    }
+
+    val audioDetected = micTestSucceeded && micPeak > 0
+    val summary = when {
+      voiceCallSupported && micTestSucceeded ->
+        "Two-way call line & microphone recording supported"
+      micTestSucceeded && audioDetected ->
+        "Microphone capture verified (peak $micPeak); two-way line blocked by Android ${Build.VERSION.RELEASE}"
+      micTestSucceeded ->
+        "Mic encoder works (0 ambient sound during quiet probe); two-way line blocked by Android ${Build.VERSION.RELEASE}"
+      else ->
+        "Recording blocked or hardware mic busy on $device"
+    }
+
+    val reason = if (voiceCallSupported) {
+      "Device firmware permitted VOICE_CALL audio capture."
+    } else {
+      "On Android 10–13 ($device), Android restricts MediaRecorder.AudioSource.VOICE_CALL to privileged system apps. Sonic Dialer uses Device Microphone with foregroundServiceType=\"phoneCall|microphone\" — enable Speakerphone during calls to capture the remote caller."
+    }
+
+    RecordingCapabilityReport(
+      hasMicPermission = true,
+      androidApiLevel = Build.VERSION.SDK_INT,
+      deviceLabel = device,
+      voiceCallLineSupported = voiceCallSupported,
+      microphoneCaptureTested = true,
+      microphoneAudioCaptured = audioDetected,
+      summary = summary,
+      technicalReason = reason
+    )
+  }
+
+  private fun probeAudioSourceQuick(source: Int): Boolean {
+    val probeFile = File(context.cacheDir, "sonic_src_probe_${System.currentTimeMillis()}.m4a")
+    val r = createRecorder()
+    return try {
+      r.setAudioSource(source)
+      r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+      r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+      r.setOutputFile(probeFile.absolutePath)
+      r.prepare()
+      r.start()
+      runCatching { r.stop() }
+      true
+    } catch (_: Throwable) {
+      false
+    } finally {
+      runCatching { r.release() }
+      runCatching { probeFile.delete() }
     }
   }
 

@@ -22,13 +22,19 @@ import com.example.sonicdialer.telecom.CallRingtonePlayer
 import com.example.sonicdialer.telecom.FloatingCallPillOverlay
 import com.example.sonicdialer.telecom.PhysicalButtonController
 import com.example.sonicdialer.telecom.PhysicalButtonEventResult
+import com.example.sonicdialer.telecom.PlaybackMath
+import com.example.sonicdialer.telecom.RecordingAudioValidator
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.util.PhoneNumberUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class SonicDialerUnitTest {
 
@@ -359,5 +365,98 @@ class SonicDialerUnitTest {
       PhysicalButtonDefaults.mappingKey(PhysicalButton.VOLUME_DOWN, ButtonPressType.DOUBLE_PRESS) to PhysicalButtonAction.REJECT_WITH_SMS
     )
     assertEquals(custom, PhysicalButtonDefaults.decodeMappings(PhysicalButtonDefaults.encodeMappings(custom)))
+  }
+
+  @Test
+  fun appVersion_isUpdatedToV11WithoutChangingApplicationId() {
+    assertEquals("com.aistudio.sonicdialer.k9m4x2", BuildConfig.APPLICATION_ID)
+    assertEquals("1.1", BuildConfig.VERSION_NAME)
+    assertTrue(BuildConfig.VERSION_CODE >= 2)
+  }
+
+  @Test
+  fun playbackMath_supportsSeekForwardBackwardRemainingAndSpeeds() {
+    val totalMs = 95_000
+    assertEquals(0, PlaybackMath.clampSeekPosition(-500, totalMs))
+    assertEquals(totalMs, PlaybackMath.clampSeekPosition(120_000, totalMs))
+    assertEquals(42_000, PlaybackMath.clampSeekPosition(42_000, totalMs))
+
+    // Forward 10s & Backward 10s
+    assertEquals(10_000, PlaybackMath.seekByDelta(0, PlaybackMath.SEEK_STEP_MS, totalMs))
+    assertEquals(totalMs, PlaybackMath.seekByDelta(90_000, PlaybackMath.SEEK_STEP_MS, totalMs))
+    assertEquals(0, PlaybackMath.seekByDelta(5_000, -PlaybackMath.SEEK_STEP_MS, totalMs))
+    assertEquals(35_000, PlaybackMath.seekByDelta(45_000, -PlaybackMath.SEEK_STEP_MS, totalMs))
+
+    // Remaining time & progress fraction
+    assertEquals(65_000, PlaybackMath.remainingMillis(30_000, totalMs))
+    assertEquals(0, PlaybackMath.remainingMillis(100_000, totalMs))
+    assertEquals(0.5f, PlaybackMath.progressFraction(50_000, 100_000), 0.001f)
+
+    // Speed options
+    assertEquals(listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f), PlaybackMath.SUPPORTED_SPEEDS)
+    assertEquals("1x", PlaybackMath.formatSpeedLabel(1.0f))
+    assertEquals("1.25x", PlaybackMath.formatSpeedLabel(1.25f))
+
+    // Playback time and size formatters
+    assertEquals("01:35", PhoneNumberUtils.formatPlaybackTime(95_000L))
+    assertEquals("512 B", PhoneNumberUtils.formatFileSize(512L))
+    assertEquals("24 KB", PhoneNumberUtils.formatFileSize(24 * 1024L))
+    assertEquals("1.5 MB", PhoneNumberUtils.formatFileSize(1_572_864L))
+  }
+
+  @Test
+  fun recordingValidation_rejectsEmptySilentAndMissingFilesAndAcceptsValidAudio() {
+    val tempDir = Files.createTempDirectory("sonic_rec_test").toFile()
+    try {
+      val missing = File(tempDir, "missing.m4a")
+      assertNotNull(PlaybackMath.validatePlayableFile(missing, inspectMetadata = false))
+
+      val empty = File(tempDir, "empty.m4a").apply { writeBytes(ByteArray(0)) }
+      assertNotNull(PlaybackMath.validatePlayableFile(empty, inspectMetadata = false))
+
+      val tinyHeaderOnly = File(tempDir, "tiny.m4a").apply { writeBytes(ByteArray(400)) }
+      assertNotNull(PlaybackMath.validatePlayableFile(tinyHeaderOnly, inspectMetadata = false))
+
+      val sizedFile = File(tempDir, "valid.m4a").apply { writeBytes(ByteArray(4096)) }
+      assertNull(PlaybackMath.validatePlayableFile(sizedFile, inspectMetadata = false))
+    } finally {
+      tempDir.deleteRecursively()
+    }
+
+    val emptyEval = RecordingAudioValidator.evaluateCapturedRecording(
+      fileExists = true,
+      fileSizeBytes = 512L,
+      hasAudioTrack = false,
+      extractedDurationMs = 0L,
+      recordedDurationMs = 3000L,
+      peakAmplitude = 0
+    )
+    assertFalse(emptyEval.isValid)
+    assertTrue(emptyEval.isSilent)
+
+    val silentEval = RecordingAudioValidator.evaluateCapturedRecording(
+      fileExists = true,
+      fileSizeBytes = 12_000L,
+      hasAudioTrack = true,
+      extractedDurationMs = 4_000L,
+      recordedDurationMs = 4_000L,
+      peakAmplitude = 0,
+      wasMicMuted = false
+    )
+    assertFalse(silentEval.isValid)
+    assertTrue(silentEval.isSilent)
+    assertTrue(silentEval.reason.contains("Speaker", ignoreCase = true))
+
+    val validEval = RecordingAudioValidator.evaluateCapturedRecording(
+      fileExists = true,
+      fileSizeBytes = 32_768L,
+      hasAudioTrack = true,
+      extractedDurationMs = 5_200L,
+      recordedDurationMs = 5_200L,
+      peakAmplitude = 1850
+    )
+    assertTrue(validEval.isValid)
+    assertFalse(validEval.isSilent)
+    assertEquals(5_200L, validEval.playableDurationMs)
   }
 }
