@@ -260,17 +260,28 @@ class ExampleRobolectricTest {
 
   @Test
   fun themeJsonSerializer_andRemoteManifest_validateSchemaAndRejectInvalidPayloads() {
-    val custom = com.example.sonicdialer.theme.SonicThemePresets.PURPLE_NEON.copy(
+    val custom = com.example.sonicdialer.theme.SonicThemePresets.PREMIUM_GRADIENT.copy(
       id = "neon_custom",
       name = "Neon Studio",
       isBuiltIn = false,
-      cornerRadiusDp = 22
+      cornerRadiusDp = 22,
+      screenOverrides = mapOf(
+        com.example.sonicdialer.theme.ThemeTargetScreen.INCOMING_CALL to com.example.sonicdialer.theme.ScreenThemeOverride(
+          accentColorArgb = 0xFF32D74BL,
+          buttons = mapOf(
+            "answer_btn" to com.example.sonicdialer.theme.ButtonStyleConfig(id = "answer_btn", labelText = "Answer Now", offsetXDp = 16f)
+          )
+        )
+      )
     )
     val json = com.example.sonicdialer.theme.ThemeJsonSerializer.toJson(custom)
     val parsed = com.example.sonicdialer.theme.ThemeJsonSerializer.fromJson(json)
     assertTrue(parsed.isSuccess)
     assertEquals("Neon Studio", parsed.getOrThrow().name)
     assertEquals(22, parsed.getOrThrow().cornerRadiusDp)
+    val resolvedIncoming = parsed.getOrThrow().resolveForScreen(com.example.sonicdialer.theme.ThemeTargetScreen.INCOMING_CALL)
+    assertEquals("Answer Now", resolvedIncoming.buttons["answer_btn"]?.labelText)
+    assertEquals(16f, resolvedIncoming.buttons["answer_btn"]?.offsetXDp ?: 0f, 0.01f)
 
     assertTrue(com.example.sonicdialer.theme.ThemeJsonSerializer.fromJson("""{"schemaVersion":99,"name":"Future"}""").isFailure)
 

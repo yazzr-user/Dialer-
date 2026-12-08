@@ -47,6 +47,10 @@ class InCallActivity : ComponentActivity() {
     val simRepo = app.container.simRepository
     val themeManager = app.container.themeManager
 
+    if (intent?.action == ACTION_OPEN_FROM_NOTIFICATION) {
+      callManager.restoreDynamicIsland()
+      callManager.setPinchMinimized(false)
+    }
     callManager.reconcileActiveCalls()
     if (!callManager.sessionState.value.hasCalls) {
       finishImmediately()
@@ -157,7 +161,9 @@ class InCallActivity : ComponentActivity() {
               callManager.setUiModeOverride(
                 if (expanded) CallDisplayMode.FULL_SCREEN else CallDisplayMode.DYNAMIC_ISLAND
               )
-            }
+            },
+            onSetPinchMinimized = { minimized -> callManager.setPinchMinimized(minimized) },
+            onDismissToDustbin = { callManager.dismissDynamicIslandVisually() }
           )
         }
       }
@@ -189,6 +195,12 @@ class InCallActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    if (intent.action == ACTION_OPEN_FROM_NOTIFICATION) {
+      (application as? SonicDialerApplication)?.container?.callManager?.apply {
+        restoreDynamicIsland()
+        setPinchMinimized(false)
+      }
+    }
   }
 
   override fun onResume() {
@@ -255,5 +267,9 @@ class InCallActivity : ComponentActivity() {
       )
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
+
+  companion object {
+    const val ACTION_OPEN_FROM_NOTIFICATION = "com.example.sonicdialer.ACTION_OPEN_FROM_NOTIFICATION"
   }
 }

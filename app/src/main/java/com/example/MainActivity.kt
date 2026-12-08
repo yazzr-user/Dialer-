@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
   private val physicalButtonController = PhysicalButtonController()
   private var skipSplashOnStart: Boolean = false
   private var openedForAddCall: Boolean = false
+  private var fromLauncherMain: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -75,10 +76,11 @@ class MainActivity : ComponentActivity() {
     dialerViewModel.refreshSystemData()
     val callManager = (application as? SonicDialerApplication)?.container?.callManager
     callManager?.reconcileActiveCalls()
-    if (!openedForAddCall && callManager?.shouldAutoOpenCallUiOnLauncherReopen() == true) {
+    if (!openedForAddCall && callManager?.shouldAutoOpenCallUiOnLauncherReopen(fromLauncherMain) == true) {
       callManager.openInCallScreen()
     }
     openedForAddCall = false
+    fromLauncherMain = false
   }
 
   override fun onStop() {
@@ -94,6 +96,7 @@ class MainActivity : ComponentActivity() {
   private fun handleIncomingIntent(intent: Intent?) {
     if (intent == null) return
     openedForAddCall = intent.getBooleanExtra(EXTRA_ADD_CALL_MODE, false)
+    fromLauncherMain = intent.action == Intent.ACTION_MAIN && !openedForAddCall
     when (intent.action) {
       Intent.ACTION_DIAL, Intent.ACTION_VIEW -> {
         skipSplashOnStart = true

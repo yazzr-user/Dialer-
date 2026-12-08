@@ -27,7 +27,7 @@ class ThemeManager(private val context: Context) {
     val SAVED_THEMES_JSON = stringPreferencesKey("saved_themes_json")
   }
 
-  private val _activeTheme = MutableStateFlow(SonicThemePresets.AMOLED_BLACK)
+  private val _activeTheme = MutableStateFlow(SonicThemePresets.LIQUID_GLASS)
   val activeTheme: StateFlow<SonicThemeConfig> = _activeTheme.asStateFlow()
 
   private val _previousTheme = MutableStateFlow<SonicThemeConfig?>(null)
@@ -35,6 +35,15 @@ class ThemeManager(private val context: Context) {
 
   private val _savedThemes = MutableStateFlow<List<SonicThemeConfig>>(emptyList())
   val savedThemes: StateFlow<List<SonicThemeConfig>> = _savedThemes.asStateFlow()
+
+  private val undoStack = ArrayDeque<SonicThemeConfig>()
+  private val redoStack = ArrayDeque<SonicThemeConfig>()
+
+  private val _canUndo = MutableStateFlow(false)
+  val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+
+  private val _canRedo = MutableStateFlow(false)
+  val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
 
   val builtInThemes: List<SonicThemeConfig> = SonicThemePresets.builtIns
 
@@ -47,7 +56,7 @@ class ThemeManager(private val context: Context) {
         .collect { prefs ->
           val active = prefs[Keys.ACTIVE_THEME_JSON]?.let {
             ThemeJsonSerializer.fromJson(it).getOrNull()
-          } ?: SonicThemePresets.AMOLED_BLACK
+          } ?: SonicThemePresets.LIQUID_GLASS
           val prev = prefs[Keys.PREVIOUS_THEME_JSON]?.let {
             ThemeJsonSerializer.fromJson(it).getOrNull()
           }
@@ -62,17 +71,42 @@ class ThemeManager(private val context: Context) {
     }
   }
 
-  fun applyTheme(theme: SonicThemeConfig) {
+  fun applyTheme(theme: SonicThemeConfig, recordHistory: Boolean = true) {
     val sanitized = SonicThemeConfig.sanitize(theme)
     val old = _activeTheme.value
+    if (recordHistory && old != sanitized) {
+      undoStack.addLast(old)
+      if (undoStack.size > 25) undoStack.removeFirst()
+      redoStack.clear()
+      syncHistoryFlags()
+    }
     _previousTheme.value = old
     _activeTheme.value = sanitized
-    scope.launch(Dispatchers.IO) {
-      context.themeDataStore.edit { prefs ->
-        prefs[Keys.PREVIOUS_THEME_JSON] = ThemeJsonSerializer.toJson(old)
-        prefs[Keys.ACTIVE_THEME_JSON] = ThemeJsonSerializer.toJson(sanitized)
-      }
-    }
+    persistActiveAndPrevious(sanitized, old)
+  }
+
+  fun undoThemeChange(): Boolean {
+    if (undoStack.isEmpty()) return false
+    val prev = undoStack.removeLast()
+    val current = _activeTheme.value
+    redoStack.addLast(current)
+    syncHistoryFlags()
+    _previousTheme.value = current
+    _activeTheme.value = prev
+    persistActiveAndPrevious(prev, current)
+    return true
+  }
+
+  fun redoThemeChange(): Boolean {
+    if (redoStack.isEmpty()) return false
+    val next = redoStack.removeLast()
+    val current = _activeTheme.value
+    undoStack.addLast(current)
+    syncHistoryFlags()
+    _previousTheme.value = current
+    _activeTheme.value = next
+    persistActiveAndPrevious(next, current)
+    return true
   }
 
   fun rollbackPreviousTheme(): Boolean {
@@ -80,20 +114,70 @@ class ThemeManager(private val context: Context) {
     val current = _activeTheme.value
     _activeTheme.value = prev
     _previousTheme.value = current
-    scope.launch(Dispatchers.IO) {
-      context.themeDataStore.edit { prefs ->
-        prefs[Keys.ACTIVE_THEME_JSON] = ThemeJsonSerializer.toJson(prev)
-        prefs[Keys.PREVIOUS_THEME_JSON] = ThemeJsonSerializer.toJson(current)
-      }
-    }
+    persistActiveAndPrevious(prev, current)
     return true
+  }
+
+  fun updateScreenOverride(
+    screen: ThemeTargetScreen,
+    transform: (ScreenThemeOverride) -> ScreenThemeOverride
+  ) {
+    val current = _activeTheme.value
+    val existing = current.screenOverrides[screen] ?: ScreenThemeOverride()
+    val updated = ScreenThemeOverride.sanitize(transform(existing))
+    val nextMap = current.screenOverrides.toMutableMap().apply {
+      put(screen, updated)
+    }
+    applyTheme(current.copy(isBuiltIn = false, screenOverrides = nextMap))
+  }
+
+  fun resetScreenOverride(screen: ThemeTargetScreen) {
+    val current = _activeTheme.value
+    if (!current.screenOverrides.containsKey(screen)) return
+    val nextMap = current.screenOverrides.toMutableMap().apply { remove(screen) }
+    applyTheme(current.copy(isBuiltIn = false, screenOverrides = nextMap))
+  }
+
+  fun updateButtonConfig(
+    screen: ThemeTargetScreen,
+    buttonId: String,
+    transform: (ButtonStyleConfig) -> ButtonStyleConfig
+  ) {
+    updateScreenOverride(screen) { ov ->
+      val currentBtn = ov.buttons[buttonId] ?: ButtonStyleConfig(id = buttonId)
+      val nextBtn = ButtonStyleConfig.sanitize(transform(currentBtn).copy(id = buttonId))
+      val nextBtns = ov.buttons.toMutableMap().apply { put(buttonId, nextBtn) }
+      ov.copy(buttons = nextBtns)
+    }
+  }
+
+  fun applyScreenOverrideGlobally(sourceScreen: ThemeTargetScreen) {
+    val current = _activeTheme.value
+    val sourceOv = current.screenOverrides[sourceScreen] ?: return
+    val updatedGlobal = ScreenThemeOverride.sanitize(sourceOv)
+    val nextMap = current.screenOverrides.toMutableMap().apply {
+      put(ThemeTargetScreen.GLOBAL, updatedGlobal)
+    }
+    applyTheme(
+      current.copy(
+        isBuiltIn = false,
+        backgroundColorArgb = updatedGlobal.bgColorArgb ?: current.backgroundColorArgb,
+        surfaceColorArgb = updatedGlobal.surfaceColorArgb ?: current.surfaceColorArgb,
+        accentColorArgb = updatedGlobal.accentColorArgb ?: current.accentColorArgb,
+        textPrimaryArgb = updatedGlobal.textPrimaryArgb ?: current.textPrimaryArgb,
+        glassOpacity = updatedGlobal.glassOpacity ?: current.glassOpacity,
+        blurRadiusDp = updatedGlobal.blurIntensity ?: current.blurRadiusDp,
+        cornerRadiusDp = updatedGlobal.cornerRadiusDp ?: current.cornerRadiusDp,
+        globalBgImage = updatedGlobal.bgImage ?: current.globalBgImage,
+        screenOverrides = nextMap
+      )
+    )
   }
 
   fun saveCustomTheme(theme: SonicThemeConfig, applyImmediately: Boolean = true): SonicThemeConfig {
     val sanitized = SonicThemeConfig.sanitize(
       theme.copy(isBuiltIn = false)
     )
-    // Prevent duplicate entries by ID or normalized name
     val currentSaved = _savedThemes.value.toMutableList()
     val existingIdx = currentSaved.indexOfFirst {
       it.id.equals(sanitized.id, ignoreCase = true) ||
@@ -115,27 +199,45 @@ class ThemeManager(private val context: Context) {
       entry
     }
     _savedThemes.value = currentSaved
-    scope.launch(Dispatchers.IO) {
-      context.themeDataStore.edit { prefs ->
-        prefs[Keys.SAVED_THEMES_JSON] = ThemeJsonSerializer.listToJson(currentSaved)
-      }
-    }
+    persistSavedThemes(currentSaved)
     if (applyImmediately) {
       applyTheme(stored)
     }
     return stored
   }
 
+  fun duplicateTheme(source: SonicThemeConfig): SonicThemeConfig {
+    val copy = source.copy(
+      id = "${source.id}_copy_${System.currentTimeMillis() % 10000}",
+      name = "${source.name} Copy".take(40),
+      isBuiltIn = false,
+      sourceLabel = "Duplicated"
+    )
+    return saveCustomTheme(copy, applyImmediately = true)
+  }
+
+  fun renameSavedTheme(themeId: String, newName: String): Boolean {
+    val cleanName = newName.trim().take(40)
+    if (cleanName.isBlank()) return false
+    val currentSaved = _savedThemes.value.toMutableList()
+    val idx = currentSaved.indexOfFirst { it.id == themeId }
+    if (idx < 0) return false
+    val updated = currentSaved[idx].copy(name = cleanName)
+    currentSaved[idx] = updated
+    _savedThemes.value = currentSaved
+    persistSavedThemes(currentSaved)
+    if (_activeTheme.value.id == themeId) {
+      applyTheme(updated, recordHistory = false)
+    }
+    return true
+  }
+
   fun deleteSavedTheme(themeId: String) {
     val next = _savedThemes.value.filterNot { it.id == themeId }
     _savedThemes.value = next
-    scope.launch(Dispatchers.IO) {
-      context.themeDataStore.edit { prefs ->
-        prefs[Keys.SAVED_THEMES_JSON] = ThemeJsonSerializer.listToJson(next)
-      }
-    }
+    persistSavedThemes(next)
     if (_activeTheme.value.id == themeId) {
-      applyTheme(SonicThemePresets.AMOLED_BLACK)
+      applyTheme(SonicThemePresets.LIQUID_GLASS)
     }
   }
 
@@ -155,6 +257,28 @@ class ThemeManager(private val context: Context) {
   fun exportActiveThemeJson(): String = ThemeJsonSerializer.toJson(_activeTheme.value)
 
   fun resetToDefault() {
-    applyTheme(SonicThemePresets.AMOLED_BLACK)
+    applyTheme(SonicThemePresets.LIQUID_GLASS)
+  }
+
+  private fun syncHistoryFlags() {
+    _canUndo.value = undoStack.isNotEmpty()
+    _canRedo.value = redoStack.isNotEmpty()
+  }
+
+  private fun persistActiveAndPrevious(active: SonicThemeConfig, old: SonicThemeConfig) {
+    scope.launch(Dispatchers.IO) {
+      context.themeDataStore.edit { prefs ->
+        prefs[Keys.PREVIOUS_THEME_JSON] = ThemeJsonSerializer.toJson(old)
+        prefs[Keys.ACTIVE_THEME_JSON] = ThemeJsonSerializer.toJson(active)
+      }
+    }
+  }
+
+  private fun persistSavedThemes(list: List<SonicThemeConfig>) {
+    scope.launch(Dispatchers.IO) {
+      context.themeDataStore.edit { prefs ->
+        prefs[Keys.SAVED_THEMES_JSON] = ThemeJsonSerializer.listToJson(list)
+      }
+    }
   }
 }

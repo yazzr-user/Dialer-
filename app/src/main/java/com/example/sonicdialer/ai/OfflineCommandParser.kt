@@ -19,7 +19,9 @@ sealed interface ParsedAssistantIntent {
     val ambiguousMatches: List<ContactItem>
   ) : ParsedAssistantIntent
 
+  data object CallLastNumber : ParsedAssistantIntent
   data object ShowMissedCalls : ParsedAssistantIntent
+  data object ShowYesterdayCalls : ParsedAssistantIntent
   data class ShowCallHistory(val contactQuery: String?) : ParsedAssistantIntent
   data class SearchContact(val query: String) : ParsedAssistantIntent
   data class ControlActiveCall(val control: CallVoiceControl) : ParsedAssistantIntent
@@ -40,13 +42,28 @@ sealed interface ParsedAssistantIntent {
  * - Tamil Unicode (தமிழ்)
  * - Tanglish (romanized Tamil + English)
  *
- * Security & Safety Rule: NEVER auto-dials without confirmation and resolves ambiguous contacts explicitly.
+ * Uses ContactNameMatcher to tolerate emojis, symbols, and fuzzy variations without altering saved contacts.
  */
 object OfflineCommandParser {
 
   private val CALL_WORDS_EN = listOf("call ", "dial ", "phone ", "ring ")
   private val CALL_WORDS_TANGLISH = listOf("call pannu", "phone podu", "phone pannu", "kuppidu", "koopdu", "podu")
   private val CALL_WORDS_TAMIL = listOf("அழை", "கால்", "போன்", "பேசு")
+
+  private val CALL_LAST_PHRASES = listOf(
+    "call the last number", "call last number", "dial last number", "redial",
+    "call back", "last number ku call", "last call", "கடைசி எண்"
+  )
+
+  private val YESTERDAY_KEYWORDS = listOf(
+    "yesterday's call", "yesterday call", "yesterday calls", "calls yesterday",
+    "nethu call", "நேற்று"
+  )
+
+  private val RECORDINGS_KEYWORDS = listOf(
+    "show recording", "show recordings", "open recording", "call recording",
+    "call recordings", "recordings", "பதிவுகள்"
+  )
 
   private val MISSED_KEYWORDS = listOf(
     "missed call", "missed calls", "missed",
@@ -73,7 +90,15 @@ object OfflineCommandParser {
     // 1. Live call control intents (Mute, Speaker, Cut/End, Record)
     detectActiveCallControl(lower)?.let { return ParsedAssistantIntent.ControlActiveCall(it) }
 
-    // 2. Navigation intents
+    // 2. Redial / Last number / Call back
+    if (CALL_LAST_PHRASES.any { lower.contains(it) }) {
+      return ParsedAssistantIntent.CallLastNumber
+    }
+
+    // 3. Recordings & Navigation intents
+    if (RECORDINGS_KEYWORDS.any { lower.contains(it) }) {
+      return ParsedAssistantIntent.NavigateScreen("shield", "Shield & Recordings")
+    }
     when {
       lower.contains("theme") || lower.contains("தீம்") || lower.contains("வண்ணம்") -> {
         return ParsedAssistantIntent.NavigateScreen("theme_studio", "Theme Studio")
@@ -89,7 +114,12 @@ object OfflineCommandParser {
       }
     }
 
-    // 3. Missed calls & history
+    // 4. Yesterday calls, Missed calls & Call history
+    if (YESTERDAY_KEYWORDS.any { lower.contains(it) } ||
+      (lower.contains("yesterday") && lower.contains("call"))
+    ) {
+      return ParsedAssistantIntent.ShowYesterdayCalls
+    }
     if (MISSED_KEYWORDS.any { lower.contains(it) }) {
       return ParsedAssistantIntent.ShowMissedCalls
     }
@@ -98,7 +128,7 @@ object OfflineCommandParser {
       return ParsedAssistantIntent.ShowCallHistory(namePart.takeIf { it.isNotBlank() })
     }
 
-    // 4. Reminder intents
+    // 5. Reminder intents
     if (REMINDER_KEYWORDS.any { lower.contains(it) }) {
       val mins = Regex("""(\d+)\s*(min|minute|minutes|நிமிட)""").find(lower)
         ?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 1440) ?: 15
@@ -110,7 +140,7 @@ object OfflineCommandParser {
       )
     }
 
-    // 5. Call placement intents (English / Tamil / Tanglish)
+    // 6. Call placement intents (English / Tamil / Tanglish)
     val isCallCommand = CALL_WORDS_EN.any { lower.startsWith(it) || lower.contains(" $it") } ||
       CALL_WORDS_TANGLISH.any { lower.contains(it) } ||
       CALL_WORDS_TAMIL.any { lower.contains(it) }
@@ -149,7 +179,7 @@ object OfflineCommandParser {
       }
     }
 
-    // 6. Direct contact lookup ("search ...", "find ...", or single contact name match)
+    // 7. Direct contact lookup ("search ...", "find ...", or single contact name match)
     if (lower.startsWith("search ") || lower.startsWith("find ") || lower.contains("number ")) {
       return ParsedAssistantIntent.SearchContact(extractTargetName(clean))
     }
@@ -175,7 +205,8 @@ object OfflineCommandParser {
       lower.contains("end call") || lower.contains("cut call") || lower.contains("call cut") ||
         lower.contains("hang up") || lower.contains("கட் பண்ணு") ->
         CallVoiceControl.END_CALL
-      lower.contains("record") || lower.contains("பதிவு") ->
+      (lower.contains("start record") || lower.contains("stop record") || lower.contains("toggle record") || lower.contains("பதிவு")) &&
+        !lower.contains("show recording") ->
         CallVoiceControl.TOGGLE_RECORD
       else -> null
     }
@@ -192,7 +223,6 @@ object OfflineCommandParser {
       result = result.replace(Regex("(?i)\\b${Regex.escape(p)}\\b"), " ")
       result = result.replace(p, " ")
     }
-    // Remove Tanglish dative suffixes like "ku" / "kku" ("amma ku" -> "amma")
     result = result.replace(Regex("(?i)\\b(ku|kku|ukku|to|number|please|pls|da|machan|bro)\\b"), " ")
     return result.replace(Regex("\\s+"), " ").trim()
   }
@@ -211,38 +241,7 @@ object OfflineCommandParser {
     return result.replace(Regex("\\s+"), " ").trim()
   }
 
-  private val TAMIL_ALIAS_MAP = mapOf(
-    "அம்மா" to listOf("amma", "mom", "mother"),
-    "அப்பா" to listOf("appa", "dad", "father"),
-    "அண்ணா" to listOf("anna", "bro", "brother"),
-    "அக்கா" to listOf("akka", "sis", "sister"),
-    "தம்பி" to listOf("thambi", "brother"),
-    "தங்கை" to listOf("thangai", "sister"),
-    "மாமா" to listOf("mama", "uncle"),
-    "நண்பன்" to listOf("friend")
-  )
-
   fun findMatchingContacts(query: String, contacts: List<ContactItem>): List<ContactItem> {
-    val clean = query.trim().lowercase()
-    if (clean.isBlank()) return emptyList()
-    val candidates = buildList {
-      add(clean)
-      TAMIL_ALIAS_MAP[clean]?.let { addAll(it) }
-    }
-    for (term in candidates) {
-      val exact = contacts.filter { it.displayName.lowercase() == term }
-      if (exact.isNotEmpty()) return exact
-    }
-    val starts = contacts.filter { c ->
-      val lowerName = c.displayName.lowercase()
-      candidates.any { term -> lowerName.startsWith(term) }
-    }
-    val contains = contacts.filter { c ->
-      !starts.contains(c) && candidates.any { term ->
-        c.displayName.lowercase().contains(term) ||
-          c.phoneNumbers.any { num -> num.normalizedNumber.contains(term) || num.number.contains(term) }
-      }
-    }
-    return starts + contains
+    return ContactNameMatcher.matchContacts(query, contacts)
   }
 }

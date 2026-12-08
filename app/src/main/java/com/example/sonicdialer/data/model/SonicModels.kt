@@ -324,7 +324,12 @@ data class SonicSettings(
   val aiTotalTokensEstimate: Long = 0L,
   val aiDailyRequestLimit: Int = 60,
   val aiPreferredLanguage: AiLanguageOption = AiLanguageOption.AUTO,
-  val remoteThemeCatalogueUrl: String = ""
+  val remoteThemeCatalogueUrl: String = "",
+  val twoFingerPinchMinimizeEnabled: Boolean = true,
+  val longPressCustomizationEnabled: Boolean = true,
+  val liquidGlassIntensity: Float = 0.85f,
+  val voiceHistoryEnabled: Boolean = true,
+  val voiceTtsFeedbackEnabled: Boolean = false
 )
 
 data class ContactPhoneEntry(

@@ -46,8 +46,8 @@ class CallRingtonePlayer(private val context: Context) {
 
   private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
     when (change) {
-      AudioManager.AUDIOFOCUS_LOSS,
-      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+      // Only pause on permanent focus loss; transient ducking can fire on Android 13 when call notifications post
+      AudioManager.AUDIOFOCUS_LOSS -> {
         pauseOrSilenceForInterruption()
       }
     }
@@ -79,9 +79,6 @@ class CallRingtonePlayer(private val context: Context) {
     val uriCandidates = buildUriFallbackList(customUriString)
     if (uriCandidates.isEmpty()) return
 
-    if (savedAudioMode == null) {
-      savedAudioMode = runCatching { audioManager.mode }.getOrNull()
-    }
     requestRingtoneFocus(audioManager)
     activeCallId = callId
     isPreparing = true
@@ -148,14 +145,7 @@ class CallRingtonePlayer(private val context: Context) {
   @Synchronized
   fun restoreAudioStateAfterCall() {
     stop()
-    val prevMode = savedAudioMode ?: return
     savedAudioMode = null
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-    runCatching {
-      if (audioManager.mode != prevMode) {
-        audioManager.mode = prevMode
-      }
-    }
   }
 
   @Synchronized
@@ -170,11 +160,14 @@ class CallRingtonePlayer(private val context: Context) {
   }
 
   private fun buildUriFallbackList(customUriString: String?): List<Uri> {
-    val list = ArrayList<Uri>(3)
+    val list = ArrayList<Uri>(4)
     if (!customUriString.isNullOrBlank()) {
       runCatching { Uri.parse(customUriString) }.getOrNull()?.let { list.add(it) }
     }
     RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)?.let {
+      if (!list.contains(it)) list.add(it)
+    }
+    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let {
       if (!list.contains(it)) list.add(it)
     }
     Settings.System.DEFAULT_RINGTONE_URI?.let {

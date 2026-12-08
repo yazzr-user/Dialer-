@@ -1,12 +1,16 @@
 package com.example.ui.theme
 
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import com.example.sonicdialer.data.model.FontChoice
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
@@ -20,7 +24,7 @@ data class SonicExtendedColors(
   val dividerSubtle: Color = AmoledDivider,
   val cardElevated: Color = AmoledSurfaceElevated,
   val settings: SonicSettings = SonicSettings(),
-  val themeConfig: SonicThemeConfig = SonicThemePresets.AMOLED_BLACK
+  val themeConfig: SonicThemeConfig = SonicThemePresets.LIQUID_GLASS
 )
 
 val LocalSonicColors = staticCompositionLocalOf { SonicExtendedColors() }
@@ -31,6 +35,7 @@ fun SonicDialerTheme(
   themeConfig: SonicThemeConfig? = null,
   content: @Composable () -> Unit
 ) {
+  val context = LocalContext.current
   val activeConfig = themeConfig ?: when (settings.themeMode) {
     SonicThemeMode.SUPER_AMOLED -> SonicThemePresets.AMOLED_BLACK.copy(
       accentColorArgb = settings.accentColorArgb,
@@ -39,7 +44,7 @@ fun SonicDialerTheme(
       numberFontStyleName = settings.numberFont.name,
       fontStyleName = settings.contactFont.name
     )
-    SonicThemeMode.CLASSIC_DARK -> SonicThemePresets.AMOLED_BLACK.copy(
+    SonicThemeMode.CLASSIC_DARK -> SonicThemePresets.DARK_LIQUID_GLASS.copy(
       backgroundColorArgb = ClassicDarkBg.value.toLong(),
       surfaceColorArgb = ClassicDarkSurface.value.toLong(),
       elevatedSurfaceColorArgb = ClassicDarkElevated.value.toLong(),
@@ -50,7 +55,7 @@ fun SonicDialerTheme(
       numberFontStyleName = settings.numberFont.name,
       fontStyleName = settings.contactFont.name
     )
-    SonicThemeMode.LIGHT -> SonicThemePresets.LIGHT_CLEAN.copy(
+    SonicThemeMode.LIGHT -> SonicThemePresets.LIGHT_GLASS.copy(
       accentColorArgb = settings.accentColorArgb,
       callButtonColorArgb = settings.callButtonColorArgb,
       declineButtonColorArgb = settings.declineButtonColorArgb,
@@ -71,40 +76,46 @@ fun SonicDialerTheme(
   val textPrimary = Color(activeConfig.textPrimaryArgb)
   val textSecondary = Color(activeConfig.textSecondaryArgb)
 
-  val colorScheme = if (activeConfig.isDark) {
-    darkColorScheme(
-      primary = primary,
-      onPrimary = Color.Black,
-      secondary = secondary,
-      onSecondary = Color.Black,
-      tertiary = accent,
-      background = bg,
-      onBackground = textPrimary,
-      surface = surface,
-      onSurface = textPrimary,
-      surfaceVariant = elevated,
-      onSurfaceVariant = textSecondary,
-      outline = divider,
-      error = declineColor,
-      onError = Color.White
-    )
-  } else {
-    lightColorScheme(
-      primary = primary,
-      onPrimary = Color.White,
-      secondary = secondary,
-      onSecondary = Color.White,
-      tertiary = accent,
-      background = bg,
-      onBackground = textPrimary,
-      surface = surface,
-      onSurface = textPrimary,
-      surfaceVariant = elevated,
-      onSurfaceVariant = textSecondary,
-      outline = divider,
-      error = declineColor,
-      onError = Color.White
-    )
+  val colorScheme = when {
+    activeConfig.useDynamicSystemColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+      if (activeConfig.isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    }
+    activeConfig.isDark -> {
+      darkColorScheme(
+        primary = primary,
+        onPrimary = Color.Black,
+        secondary = secondary,
+        onSecondary = Color.Black,
+        tertiary = accent,
+        background = bg,
+        onBackground = textPrimary,
+        surface = surface,
+        onSurface = textPrimary,
+        surfaceVariant = elevated,
+        onSurfaceVariant = textSecondary,
+        outline = divider,
+        error = declineColor,
+        onError = Color.White
+      )
+    }
+    else -> {
+      lightColorScheme(
+        primary = primary,
+        onPrimary = Color.White,
+        secondary = secondary,
+        onSecondary = Color.White,
+        tertiary = accent,
+        background = bg,
+        onBackground = textPrimary,
+        surface = surface,
+        onSurface = textPrimary,
+        surfaceVariant = elevated,
+        onSurfaceVariant = textSecondary,
+        outline = divider,
+        error = declineColor,
+        onError = Color.White
+      )
+    }
   }
 
   val contactFont = runCatching { FontChoice.valueOf(activeConfig.fontStyleName) }
@@ -130,7 +141,10 @@ fun SonicDialerTheme(
 
   val typography = buildSonicTypography(
     contactFont = contactFont,
-    numberFont = numberFont
+    numberFont = numberFont,
+    fontScale = activeConfig.fontSizeScale,
+    letterSpacingExtra = activeConfig.letterSpacingSp,
+    forceBold = activeConfig.boldTypography
   )
 
   CompositionLocalProvider(LocalSonicColors provides extended) {

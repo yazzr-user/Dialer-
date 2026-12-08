@@ -100,8 +100,11 @@ class SonicInCallService : InCallService() {
   }
 
   override fun onDestroy() {
+    val noCallsLeft = calls.isEmpty()
     callManager?.detachService()
-    CallNotificationHelper.cancelCallNotification(this)
+    if (noCallsLeft) {
+      CallNotificationHelper.cancelCallNotification(this)
+    }
     super.onDestroy()
   }
 

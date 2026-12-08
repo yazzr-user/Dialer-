@@ -79,6 +79,8 @@ data class CallSessionState(
   val activeDurationSeconds: Long = 0L,
   val isRingerSilenced: Boolean = false,
   val isCompactMinimized: Boolean = false,
+  val isPinchMinimized: Boolean = false,
+  val isIslandDismissedVisually: Boolean = false,
   val isIslandExpanded: Boolean = false,
   val isDialpadVisible: Boolean = false,
   val areControlsVisible: Boolean = true,
@@ -230,8 +232,11 @@ class SonicCallManager(
     userMinimizedCallUi = minimized
   }
 
-  fun shouldAutoOpenCallUiOnLauncherReopen(): Boolean {
-    return _sessionState.value.hasCalls && !userMinimizedCallUi && !isInCallActivityForeground
+  fun shouldAutoOpenCallUiOnLauncherReopen(fromLauncher: Boolean = false): Boolean {
+    val s = _sessionState.value
+    if (!s.hasCalls || isInCallActivityForeground) return false
+    if (!userMinimizedCallUi) return true
+    return fromLauncher && s.primaryCall?.state != Call.STATE_RINGING
   }
 
   fun attachService(service: InCallService) {
@@ -246,7 +251,8 @@ class SonicCallManager(
         onEndCall = { disconnectPrimary() },
         onExpandedChanged = { expanded ->
           _sessionState.value = _sessionState.value.copy(isIslandExpanded = expanded)
-        }
+        },
+        onDismissToDustbin = { dismissDynamicIslandVisually() }
       )
     }
     reconcileActiveCalls()
@@ -357,6 +363,12 @@ class SonicCallManager(
 
     if (_sessionState.value.isRingerSilenced && state == Call.STATE_RINGING) {
       _sessionState.value = _sessionState.value.copy(isRingerSilenced = false)
+    }
+    if (state == Call.STATE_RINGING) {
+      _sessionState.value = _sessionState.value.copy(
+        isIslandDismissedVisually = false,
+        isPinchMinimized = false
+      )
     }
 
     refreshCallSession()
@@ -738,6 +750,26 @@ class SonicCallManager(
     _sessionState.value = _sessionState.value.copy(isCompactMinimized = minimized)
   }
 
+  fun setPinchMinimized(minimized: Boolean) {
+    _sessionState.value = _sessionState.value.copy(isPinchMinimized = minimized)
+  }
+
+  fun dismissDynamicIslandVisually() {
+    _sessionState.value = _sessionState.value.copy(
+      isIslandDismissedVisually = true,
+      isIslandExpanded = false
+    )
+    floatingOverlay?.dismiss()
+  }
+
+  fun restoreDynamicIsland() {
+    userMinimizedCallUi = false
+    _sessionState.value = _sessionState.value.copy(
+      isIslandDismissedVisually = false
+    )
+    syncFloatingOverlay()
+  }
+
   fun setIslandExpanded(expanded: Boolean) {
     _sessionState.value = _sessionState.value.copy(isIslandExpanded = expanded)
     syncFloatingOverlay()
@@ -1024,8 +1056,8 @@ class SonicCallManager(
       return
     }
     val audio = _sessionState.value.audioState
-    val fullScreenIntentEnabled =
-      currentSettings.callDisplayMode == CallDisplayMode.FULL_SCREEN || isKeyguardLocked()
+    val fullScreenIntentEnabled = primary.state == Call.STATE_RINGING &&
+      (currentSettings.callDisplayMode == CallDisplayMode.FULL_SCREEN || isKeyguardLocked())
 
     val notification = CallNotificationHelper.buildCallNotification(
       context = context,
@@ -1079,6 +1111,7 @@ class SonicCallManager(
 
     val shouldShow = validState &&
       hasOverlayPerm &&
+      !s.isIslandDismissedVisually &&
       !isInCallActivityForeground &&
       !isKeyguardLocked() &&
       (isDynamicIslandMode || (currentSettings.floatingCallPillEnabled && primary?.state != Call.STATE_RINGING))

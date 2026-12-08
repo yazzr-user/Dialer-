@@ -260,9 +260,9 @@ fun SettingsScreen(
           ) {
             Icon(Icons.Default.Palette, contentDescription = null, tint = sonic.callGreen)
             Column(modifier = Modifier.weight(1f)) {
-              Text("Dynamic Theme Studio & Photo-to-Theme", style = MaterialTheme.typography.titleMedium)
+              Text("Ultra Theme Studio v2 & Editors", style = MaterialTheme.typography.titleMedium)
               Text(
-                "7 presets, custom colors, Island styling, JSON & online themes",
+                "10 presets, per-screen themes, visual position & incoming call editors",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
@@ -757,6 +757,29 @@ fun SettingsScreen(
           onCheckedChange = { v -> onUpdateSettings { it.copy(dynamicIslandCompactDefault = v) } }
         )
         SettingSwitchRow(
+          title = "Two-Finger Pinch-to-Minimize",
+          subtitle = "Pinch inward with two fingers on call or dialer screens to enter smart compact pill mode",
+          checked = settings.twoFingerPinchMinimizeEnabled,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(twoFingerPinchMinimizeEnabled = v) } },
+          testTag = "two_finger_pinch_switch"
+        )
+        SettingSwitchRow(
+          title = "Long-Press Customization Mode",
+          subtitle = "Long-press primary cards or call buttons to open their Theme Studio controls directly",
+          checked = settings.longPressCustomizationEnabled,
+          onCheckedChange = { v -> onUpdateSettings { it.copy(longPressCustomizationEnabled = v) } },
+          testTag = "long_press_customization_switch"
+        )
+        Text(
+          "Liquid Glass Intensity (${(settings.liquidGlassIntensity * 100).toInt()}%)",
+          style = MaterialTheme.typography.bodyMedium
+        )
+        Slider(
+          value = settings.liquidGlassIntensity,
+          onValueChange = { v -> onUpdateSettings { it.copy(liquidGlassIntensity = v) } },
+          valueRange = 0.45f..1.0f
+        )
+        SettingSwitchRow(
           title = "Block Background Tap Dismissal",
           subtitle = "Random touches outside buttons cannot dismiss call UI",
           checked = settings.preventBackgroundDismiss,
@@ -1073,6 +1096,18 @@ fun SettingsScreen(
             }
           }
         }
+      }
+    }
+
+    item {
+      SettingsCard(title = "Privacy & Permissions Transparency") {
+        Text(
+          "• Contacts, call history, recordings, and theme images remain on your device unless you explicitly call an online AI provider.\n" +
+            "• AI API keys are encrypted via Android Keystore.\n" +
+            "• Gallery wallpapers use Android Photo Picker (no broad media storage permissions) and are stored privately in app storage.",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
       }
     }
   }

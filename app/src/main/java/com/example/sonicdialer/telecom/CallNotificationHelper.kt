@@ -105,6 +105,7 @@ object CallNotificationHelper {
     ensureChannels(context)
 
     val callUiIntent = Intent(context, InCallActivity::class.java).apply {
+      action = InCallActivity.ACTION_OPEN_FROM_NOTIFICATION
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or
         Intent.FLAG_ACTIVITY_SINGLE_TOP
     }
@@ -189,6 +190,7 @@ object CallNotificationHelper {
         .setOngoing(true)
         .setAutoCancel(false)
         .setOnlyAlertOnce(true)
+        .setSilent(true)
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setContentIntent(callPendingIntent)
         .addAction(0, if (isMuted) "Unmute" else "Mute", muteIntent)

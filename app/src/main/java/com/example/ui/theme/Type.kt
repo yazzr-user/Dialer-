@@ -26,65 +26,81 @@ fun FontChoice.toFontFamily(): FontFamily = when (this) {
 
 fun buildSonicTypography(
   contactFont: FontChoice,
-  numberFont: FontChoice
+  numberFont: FontChoice,
+  fontScale: Float = 1.0f,
+  letterSpacingExtra: Float = 0f,
+  forceBold: Boolean = false
 ): Typography {
   val bodyFam = contactFont.toFontFamily()
   val numFam = numberFont.toFontFamily()
+  val s = fontScale.coerceIn(0.85f, 1.35f)
+  fun w(defaultWeight: FontWeight): FontWeight = if (forceBold) FontWeight.Bold else defaultWeight
+  fun spScaled(base: Float) = (base * s).sp
+  fun lineScaled(base: Float) = (base * s).sp
+
   return Typography(
     displayLarge = TextStyle(
       fontFamily = numFam,
-      fontWeight = FontWeight.Medium,
-      fontSize = 38.sp,
-      lineHeight = 44.sp,
-      letterSpacing = (-0.5).sp
+      fontWeight = w(FontWeight.Medium),
+      fontSize = spScaled(38f),
+      lineHeight = lineScaled(44f),
+      letterSpacing = (-0.5f + letterSpacingExtra).sp
     ),
     displayMedium = TextStyle(
       fontFamily = numFam,
-      fontWeight = FontWeight.Medium,
-      fontSize = 30.sp,
-      lineHeight = 36.sp
+      fontWeight = w(FontWeight.Medium),
+      fontSize = spScaled(30f),
+      lineHeight = lineScaled(36f),
+      letterSpacing = letterSpacingExtra.sp
     ),
     headlineMedium = TextStyle(
       fontFamily = bodyFam,
-      fontWeight = FontWeight.SemiBold,
-      fontSize = 24.sp,
-      lineHeight = 30.sp
+      fontWeight = w(FontWeight.SemiBold),
+      fontSize = spScaled(24f),
+      lineHeight = lineScaled(30f),
+      letterSpacing = letterSpacingExtra.sp
     ),
     titleLarge = TextStyle(
       fontFamily = bodyFam,
-      fontWeight = FontWeight.SemiBold,
-      fontSize = 20.sp,
-      lineHeight = 26.sp
+      fontWeight = w(FontWeight.SemiBold),
+      fontSize = spScaled(20f),
+      lineHeight = lineScaled(26f),
+      letterSpacing = letterSpacingExtra.sp
     ),
     titleMedium = TextStyle(
       fontFamily = bodyFam,
-      fontWeight = FontWeight.Medium,
-      fontSize = 16.sp,
-      lineHeight = 22.sp
+      fontWeight = w(FontWeight.Medium),
+      fontSize = spScaled(16f),
+      lineHeight = lineScaled(22f),
+      letterSpacing = letterSpacingExtra.sp
     ),
     bodyLarge = TextStyle(
       fontFamily = bodyFam,
-      fontWeight = FontWeight.Normal,
-      fontSize = 15.sp,
-      lineHeight = 21.sp
+      fontWeight = w(FontWeight.Normal),
+      fontSize = spScaled(15f),
+      lineHeight = lineScaled(21f),
+      letterSpacing = letterSpacingExtra.sp
     ),
     bodyMedium = TextStyle(
       fontFamily = bodyFam,
-      fontWeight = FontWeight.Normal,
-      fontSize = 13.sp,
-      lineHeight = 18.sp
+      fontWeight = w(FontWeight.Normal),
+      fontSize = spScaled(13f),
+      lineHeight = lineScaled(18f),
+      letterSpacing = letterSpacingExtra.sp
     ),
     labelLarge = TextStyle(
       fontFamily = numFam,
-      fontWeight = FontWeight.Medium,
-      fontSize = 14.sp,
-      lineHeight = 18.sp
+      fontWeight = w(FontWeight.Medium),
+      fontSize = spScaled(14f),
+      lineHeight = lineScaled(18f),
+      letterSpacing = letterSpacingExtra.sp
     ),
     labelSmall = TextStyle(
       fontFamily = bodyFam,
-      fontWeight = FontWeight.Medium,
-      fontSize = 11.sp,
-      lineHeight = 15.sp
+      fontWeight = w(FontWeight.Medium),
+      fontSize = spScaled(11f),
+      lineHeight = lineScaled(15f),
+      letterSpacing = letterSpacingExtra.sp
     )
   )
 }

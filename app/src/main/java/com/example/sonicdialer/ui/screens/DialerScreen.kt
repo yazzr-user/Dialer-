@@ -80,9 +80,12 @@ import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.T9MatchResult
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
 import com.example.sonicdialer.theme.DialpadShapeStyle
+import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.components.AddEditContactDialog
 import com.example.sonicdialer.ui.components.ContactAvatar
+import com.example.sonicdialer.ui.components.LiquidGlassSurface
 import com.example.sonicdialer.ui.components.SimSelectionDialog
+import com.example.sonicdialer.ui.components.ThemeBackgroundImageLayer
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
 import java.util.Locale
@@ -118,6 +121,7 @@ fun DialerScreen(
   onSpeedDial: (Int) -> Boolean,
   onSaveContact: (String, List<String>) -> Unit,
   recentCalls: List<CallLogItem> = emptyList(),
+  onLongPressCustomize: ((ThemeTargetScreen, String?) -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -192,12 +196,21 @@ fun DialerScreen(
     onClearDigits()
   }
 
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .padding(horizontal = 16.dp),
-    horizontalAlignment = Alignment.CenterHorizontally
-  ) {
+  val resolvedDialPad = remember(sonic.themeConfig) {
+    sonic.themeConfig.resolveForScreen(ThemeTargetScreen.DIAL_PAD)
+  }
+
+  Box(modifier = modifier.fillMaxSize()) {
+    ThemeBackgroundImageLayer(
+      transform = resolvedDialPad.bgImage,
+      lowRamMode = settings.lowRamMode
+    )
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(horizontal = 16.dp),
+      horizontalAlignment = Alignment.CenterHorizontally
+    ) {
     // Top section: either Favourite Quick Strip (when idle) or T9 Live Contact Suggestions
     Box(
       modifier = Modifier
@@ -566,8 +579,10 @@ fun DialerScreen(
       DialpadShapeStyle.PILL -> RoundedCornerShape(50)
     }
     val dialpadButtonBg = Color(sonic.themeConfig.dialpadButtonColorArgb)
-      .copy(alpha = sonic.themeConfig.cardAlpha)
     val dialpadTextColor = Color(sonic.themeConfig.dialpadTextColorArgb)
+    val callBtnOverride = resolvedDialPad.buttons["dial_call_btn"]
+    val callBtnColor = callBtnOverride?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
+    val callBtnHeight = (callBtnOverride?.heightDp ?: settings.keypadButtonSize.heightDp).dp
 
     Column(
       modifier = Modifier
@@ -583,14 +598,14 @@ fun DialerScreen(
           row.forEach { key ->
             val speedDigit = key.digit.toIntOrNull()?.takeIf { it in 2..9 }
             val hasSpeed = speedDigit != null && speedDialMap.containsKey(speedDigit)
-            Surface(
+            LiquidGlassSurface(
               shape = dialpadShape,
-              color = dialpadButtonBg,
+              baseColor = dialpadButtonBg,
+              accentTint = Color(resolvedDialPad.accentColorArgb),
+              glassOpacityOverride = resolvedDialPad.glassOpacity,
               modifier = Modifier
                 .weight(1f)
                 .height(keyHeight)
-                .clip(dialpadShape)
-                .border(1.dp, sonic.dividerSubtle.copy(alpha = 0.65f), dialpadShape)
                 .combinedClickable(
                   onClick = {
                     if (settings.hapticDialPad) {
@@ -605,7 +620,12 @@ fun DialerScreen(
                     when (key.digit) {
                       "0" -> insertAtCursor("+")
                       "1" -> SystemTelephonyHelper.callVoicemail(context)
-                      else -> if (speedDigit != null) onSpeedDial(speedDigit)
+                      else -> if (speedDigit != null) {
+                        val dialed = onSpeedDial(speedDigit)
+                        if (!dialed && settings.longPressCustomizationEnabled) {
+                          onLongPressCustomize?.invoke(ThemeTargetScreen.DIAL_PAD, null)
+                        }
+                      }
                     }
                   }
                 )
@@ -680,23 +700,27 @@ fun DialerScreen(
           }
         }
 
-        Surface(
+        LiquidGlassSurface(
           shape = CircleShape,
-          color = sonic.callGreen,
-          modifier = Modifier
-            .weight(1f)
-            .height(keyHeight)
-            .clip(CircleShape)
-            .clickable {
-              if (dialedDigits.isNotEmpty()) {
-                onPlaceCall(dialedDigits, null, false) {
-                  simChooserForNumber = dialedDigits to false
-                }
+          baseColor = callBtnColor,
+          accentTint = Color.White,
+          glassOpacityOverride = callBtnOverride?.alpha ?: 0.96f,
+          onClick = {
+            if (dialedDigits.isNotEmpty()) {
+              onPlaceCall(dialedDigits, null, false) {
+                simChooserForNumber = dialedDigits to false
               }
             }
+          },
+          onLongPressCustomize = {
+            onLongPressCustomize?.invoke(ThemeTargetScreen.DIAL_PAD, "dial_call_btn")
+          },
+          modifier = Modifier
+            .weight(1f)
+            .height(callBtnHeight)
             .testTag("call_button")
         ) {
-          Box(contentAlignment = Alignment.Center) {
+          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
               imageVector = Icons.Default.Call,
               contentDescription = "Place Call",
@@ -733,6 +757,7 @@ fun DialerScreen(
           }
         }
       }
+    }
     }
   }
 

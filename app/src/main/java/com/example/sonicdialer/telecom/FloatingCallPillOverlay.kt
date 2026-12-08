@@ -21,6 +21,33 @@ import com.example.R
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
 import com.example.sonicdialer.util.PhoneNumberUtils
 import kotlin.math.abs
+import kotlin.math.hypot
+
+object DustbinHitboxMath {
+  fun isOverDustbin(
+    pillCenterX: Float,
+    pillCenterY: Float,
+    dustbinCenterX: Float,
+    dustbinCenterY: Float,
+    radiusPx: Float
+  ): Boolean {
+    if (radiusPx <= 0f) return false
+    return hypot(pillCenterX - dustbinCenterX, pillCenterY - dustbinCenterY) <= radiusPx
+  }
+
+  fun isOverDustbin(
+    pillCenterX: Float,
+    pillCenterY: Float,
+    screenWidthPx: Int,
+    screenHeightPx: Int
+  ): Boolean {
+    if (screenWidthPx <= 0 || screenHeightPx <= 0) return false
+    val dustbinX = screenWidthPx * 0.5f
+    val dustbinY = screenHeightPx * 0.86f
+    val radius = (screenWidthPx * 0.22f).coerceAtLeast(140f)
+    return isOverDustbin(pillCenterX, pillCenterY, dustbinX, dustbinY, radius)
+  }
+}
 
 /**
  * Lightweight native WindowManager Dynamic Island-style call pill (<1 MB RAM).
@@ -33,7 +60,8 @@ class FloatingCallPillOverlay(
   private val onToggleMute: () -> Unit,
   private val onToggleSpeaker: () -> Unit,
   private val onEndCall: () -> Unit,
-  private val onExpandedChanged: (Boolean) -> Unit = {}
+  private val onExpandedChanged: (Boolean) -> Unit = {},
+  private val onDismissToDustbin: () -> Unit = {}
 ) {
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
   private var containerView: LinearLayout? = null
@@ -50,9 +78,12 @@ class FloatingCallPillOverlay(
   private var speakerActionBtn: TextView? = null
   private var fullScreenActionBtn: TextView? = null
   private var layoutParams: WindowManager.LayoutParams? = null
+  private var dustbinView: TextView? = null
+  private var dustbinLayoutParams: WindowManager.LayoutParams? = null
 
   private var isExpanded: Boolean = false
   private var currentIsRinging: Boolean = false
+  private var currentDeclineColorInt: Int = Color.parseColor("#D32F2F")
 
   fun update(
     shouldShow: Boolean,
@@ -87,13 +118,14 @@ class FloatingCallPillOverlay(
     val density = context.resources.displayMetrics.density
     val accentColorInt = pillAccentArgb.toInt()
     val declineColorInt = declineColorArgb.toInt()
+    currentDeclineColorInt = declineColorInt
     val bgWithAlpha = applyAlpha(pillBgArgb.toInt(), alpha)
-    val borderWithAlpha = applyAlpha(accentColorInt, 0.55f)
+    val borderWithAlpha = applyAlpha(Color.WHITE, 0.30f)
 
     (containerView?.background as? GradientDrawable)?.apply {
       setColor(bgWithAlpha)
       cornerRadius = cornerRadiusDp.coerceIn(12, 36) * density
-      setStroke((1 * density).toInt().coerceAtLeast(1), borderWithAlpha)
+      setStroke((1.2f * density).toInt().coerceAtLeast(1), borderWithAlpha)
     }
     phoneIconView?.setColorFilter(accentColorInt)
 
@@ -134,6 +166,7 @@ class FloatingCallPillOverlay(
   fun dismiss() {
     isExpanded = false
     currentIsRinging = false
+    hideDustbin()
     val view = containerView ?: return
     containerView = null
     phoneIconView = null
@@ -369,8 +402,16 @@ class FloatingCallPillOverlay(
     var touchX = 0f
     var touchY = 0f
     var dragged = false
+    var hoveredDustbin = false
 
     root.setOnTouchListener { _, event ->
+      val dm = context.resources.displayMetrics
+      val screenW = dm.widthPixels.toFloat()
+      val screenH = dm.heightPixels.toFloat()
+      val dustbinCenterX = screenW / 2f
+      val dustbinCenterY = screenH - dp(72).toFloat()
+      val hitRadius = dp(78).toFloat()
+
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           startX = params.x
@@ -378,6 +419,7 @@ class FloatingCallPillOverlay(
           touchX = event.rawX
           touchY = event.rawY
           dragged = false
+          hoveredDustbin = false
           true
         }
         MotionEvent.ACTION_MOVE -> {
@@ -388,11 +430,30 @@ class FloatingCallPillOverlay(
             params.x = startX + dx
             params.y = (startY + dy).coerceAtLeast(dp(16))
             runCatching { wm.updateViewLayout(root, params) }
+            if (!currentIsRinging) {
+              showDustbin()
+              val over = DustbinHitboxMath.isOverDustbin(
+                pillCenterX = event.rawX,
+                pillCenterY = event.rawY,
+                dustbinCenterX = dustbinCenterX,
+                dustbinCenterY = dustbinCenterY,
+                radiusPx = hitRadius
+              )
+              if (over != hoveredDustbin) {
+                hoveredDustbin = over
+                updateDustbinHighlight(over)
+              }
+            }
           }
           true
         }
-        MotionEvent.ACTION_UP -> {
-          if (!dragged) {
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          hideDustbin()
+          if (dragged && hoveredDustbin && !currentIsRinging) {
+            hoveredDustbin = false
+            onDismissToDustbin()
+            dismiss()
+          } else if (!dragged && event.actionMasked == MotionEvent.ACTION_UP) {
             if (currentIsRinging) {
               openInCallActivity()
             } else {
@@ -415,6 +476,70 @@ class FloatingCallPillOverlay(
       timerView = timeTv
       layoutParams = params
     }
+  }
+
+  private fun showDustbin() {
+    val wm = windowManager ?: return
+    if (dustbinView != null) return
+    val density = context.resources.displayMetrics.density
+    fun dp(v: Int): Int = (v * density).toInt()
+
+    val tv = TextView(context).apply {
+      text = "✕  Hide Pill"
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+      typeface = Typeface.DEFAULT_BOLD
+      gravity = Gravity.CENTER
+      setPadding(dp(18), dp(12), dp(18), dp(12))
+      background = GradientDrawable().apply {
+        setColor(applyAlpha(Color.parseColor("#10141A"), 0.88f))
+        cornerRadius = dp(28).toFloat()
+        setStroke(dp(1), applyAlpha(Color.WHITE, 0.35f))
+      }
+    }
+    val dParams = WindowManager.LayoutParams(
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      PixelFormat.TRANSLUCENT
+    ).apply {
+      gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+      y = dp(48)
+    }
+    runCatching {
+      wm.addView(tv, dParams)
+      dustbinView = tv
+      dustbinLayoutParams = dParams
+    }
+  }
+
+  private fun updateDustbinHighlight(highlighted: Boolean) {
+    val tv = dustbinView ?: return
+    val bg = tv.background as? GradientDrawable ?: return
+    val density = context.resources.displayMetrics.density
+    if (highlighted) {
+      bg.setColor(applyAlpha(currentDeclineColorInt, 0.94f))
+      bg.setStroke((2f * density).toInt().coerceAtLeast(2), Color.WHITE)
+      tv.scaleX = 1.08f
+      tv.scaleY = 1.08f
+      tv.text = "Drop to Hide Pill"
+    } else {
+      bg.setColor(applyAlpha(Color.parseColor("#10141A"), 0.88f))
+      bg.setStroke((1f * density).toInt().coerceAtLeast(1), applyAlpha(Color.WHITE, 0.35f))
+      tv.scaleX = 1.0f
+      tv.scaleY = 1.0f
+      tv.text = "✕  Hide Pill"
+    }
+  }
+
+  private fun hideDustbin() {
+    val view = dustbinView ?: return
+    dustbinView = null
+    dustbinLayoutParams = null
+    runCatching { windowManager?.removeViewImmediate(view) }
   }
 
   private fun openInCallActivity() {

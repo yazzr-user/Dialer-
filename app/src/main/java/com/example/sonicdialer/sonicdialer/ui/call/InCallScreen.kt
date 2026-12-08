@@ -4,9 +4,16 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.PhoneAccountHandle
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -30,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddIcCall
 import androidx.compose.material.icons.filled.BluetoothAudio
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Dialpad
@@ -52,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,11 +70,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sonicdialer.data.model.CallDisplayMode
@@ -76,11 +89,21 @@ import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.telecom.CallEntryUi
 import com.example.sonicdialer.telecom.CallSessionState
 import com.example.sonicdialer.telecom.RecordingState
+import com.example.sonicdialer.theme.ButtonStyleConfig
+import com.example.sonicdialer.theme.ResolvedScreenTheme
+import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.components.CallerIdBadge
 import com.example.sonicdialer.ui.components.ContactAvatar
+import com.example.sonicdialer.ui.components.LiquidDropletMath
+import com.example.sonicdialer.ui.components.LiquidDropletShape
+import com.example.sonicdialer.ui.components.LiquidGlassSurface
+import com.example.sonicdialer.ui.components.PinchGestureMath
+import com.example.sonicdialer.ui.components.PopupDustbinTarget
+import com.example.sonicdialer.ui.components.ThemeBackgroundImageLayer
 import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
+import kotlin.math.roundToInt
 
 @Composable
 fun InCallScreen(
@@ -110,13 +133,26 @@ fun InCallScreen(
   onReturnToGame: () -> Unit,
   onToggleDialpad: ((Boolean) -> Unit)? = null,
   onUiExpandedChanged: ((Boolean) -> Unit)? = null,
+  onSetPinchMinimized: ((Boolean) -> Unit)? = null,
+  onDismissToDustbin: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val primary = session.primaryCall ?: return
   val sonic = LocalSonicColors.current
   val themeCfg = sonic.themeConfig
   val isRinging = primary.state == Call.STATE_RINGING
+  val isDialingOrConnecting = primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
+
+  val targetScreen = when {
+    isRinging -> ThemeTargetScreen.INCOMING_CALL
+    isDialingOrConnecting -> ThemeTargetScreen.OUTGOING_CALL
+    else -> ThemeTargetScreen.ACTIVE_CALL
+  }
+  val resolvedCallTheme = remember(themeCfg, targetScreen) {
+    themeCfg.resolveForScreen(targetScreen)
+  }
+
   var isExpanded by remember(
     isRinging,
     forceFullScreen,
@@ -133,19 +169,21 @@ fun InCallScreen(
         session.uiModeOverride == CallDisplayMode.DYNAMIC_ISLAND -> false
         settings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND -> false
         isRinging -> settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN
-        primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING -> true
+        isDialingOrConnecting -> true
         else -> settings.ongoingCallLayout == OngoingCallLayout.EXPANDED_CARD ||
           settings.ongoingCallLayout == OngoingCallLayout.CLASSIC_GRID
       }
     )
   }
 
+  val isPinchMinimized = session.isPinchMinimized && !forceFullScreen && !isSelectAccount
+
   BackHandler(enabled = !forceFullScreen && !isRinging && !isSelectAccount) {
     onReturnToGame()
   }
 
-  LaunchedEffect(isExpanded) {
-    onPresentationChanged(isExpanded)
+  LaunchedEffect(isExpanded, isPinchMinimized) {
+    onPresentationChanged(isExpanded && !isPinchMinimized)
   }
 
   var showDtmf by remember { mutableStateOf(session.isDialpadVisible) }
@@ -155,11 +193,52 @@ fun InCallScreen(
     showDtmf = session.isDialpadVisible
   }
 
-  val backgroundModifier = if (!isExpanded) {
+  // Upward drag state for Incoming Call Liquid Glass Reverse Water-Droplet Morph
+  val density = LocalDensity.current
+  val morphThresholdPx = with(density) { 210.dp.toPx() }
+  var rawIncomingDragY by remember(primary.callId, isExpanded, isRinging) { mutableFloatStateOf(0f) }
+  var dragVelocityY by remember { mutableFloatStateOf(0f) }
+  val animatedDragY by animateFloatAsState(
+    targetValue = rawIncomingDragY,
+    animationSpec = spring(
+      dampingRatio = 0.78f,
+      stiffness = Spring.StiffnessMediumLow
+    ),
+    label = "incoming_droplet_drag"
+  )
+  val morphProgress = if (isRinging && isExpanded && !isPinchMinimized) {
+    LiquidDropletMath.morphProgress(animatedDragY, morphThresholdPx)
+  } else 0f
+
+  // Non-interfering 2-finger pinch-in detector for Smart Compact Call UI
+  val pinchModifier = if (settings.twoFingerPinchMinimizeEnabled && !forceFullScreen && !isSelectAccount && !isPinchMinimized) {
+    Modifier.pointerInput(settings.twoFingerPinchMinimizeEnabled, primary.callId) {
+      awaitEachGesture {
+        var cumulativeZoom = 1f
+        var triggered = false
+        while (true) {
+          val event = awaitPointerEvent()
+          val pressedCount = event.changes.count { it.pressed }
+          if (pressedCount == 0) break
+          if (pressedCount == 2 && !triggered) {
+            cumulativeZoom *= event.calculateZoom()
+            if (PinchGestureMath.isPinchInTriggered(cumulativeZoom, pressedCount, true)) {
+              triggered = true
+              onSetPinchMinimized?.invoke(true)
+            }
+          }
+        }
+      }
+    }
+  } else {
+    Modifier
+  }
+
+  val backgroundModifier = if (!isExpanded || isPinchMinimized) {
     Modifier
       .fillMaxSize()
       .then(
-        if (settings.preventBackgroundDismiss) {
+        if (settings.preventBackgroundDismiss && !isPinchMinimized) {
           Modifier.clickable(
             indication = null,
             interactionSource = remember { MutableInteractionSource() },
@@ -173,7 +252,7 @@ fun InCallScreen(
         listOf(Color(themeCfg.gradientStartArgb), Color(themeCfg.gradientEndArgb))
       )
       settings.callWallpaper == CallWallpaperOption.PURE_BLACK ->
-        Brush.verticalGradient(listOf(Color(themeCfg.backgroundColorArgb), Color(themeCfg.backgroundColorArgb)))
+        Brush.verticalGradient(listOf(Color(resolvedCallTheme.backgroundColorArgb), Color(resolvedCallTheme.backgroundColorArgb)))
       settings.callWallpaper == CallWallpaperOption.MINIMAL_CHARCOAL ->
         Brush.verticalGradient(listOf(Color(0xFF0E1013), Color.Black))
       settings.callWallpaper == CallWallpaperOption.SUBTLE_EMERALD_GLOW ->
@@ -185,76 +264,185 @@ fun InCallScreen(
       .background(bgBrush)
   }
 
-  Box(modifier = modifier.fillMaxSize()) {
+  var isDraggingPill by remember { mutableStateOf(false) }
+  var isOverDustbin by remember { mutableStateOf(false) }
+
+  Box(modifier = modifier.fillMaxSize().then(pinchModifier)) {
     Box(
       modifier = Modifier
         .then(backgroundModifier)
-        .safeDrawingPadding()
-        .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-      if (!isExpanded) {
-        CompactGameCallCard(
-          primary = primary,
-          session = session,
-          recordingState = recordingState,
-          settings = settings,
-          onAnswer = onAnswer,
-          onDecline = { onDecline(null) },
-          onOpenSmsReply = { showQuickSmsDialog = true },
-          onSilence = onSilence,
-          onEndCall = onEndCall,
-          onToggleMute = onToggleMute,
-          onToggleSpeaker = onToggleSpeaker,
-          onToggleRecord = onToggleRecord,
-          onTogglePauseResumeRecord = onTogglePauseResumeRecord,
-          onExpand = {
-            isExpanded = true
-            onUiExpandedChanged?.invoke(true)
-          },
-          onReturnToGame = onReturnToGame,
-          modifier = Modifier
-            .align(Alignment.TopCenter)
-            .widthIn(max = 520.dp)
+        .then(
+          if (isExpanded && !isPinchMinimized) {
+            val dropletShape = LiquidDropletShape(morphProgress, cornerRadiusDp = 30f)
+            Modifier
+              .graphicsLayer {
+                translationY = animatedDragY * 0.45f
+                scaleX = 1f - (0.14f * morphProgress)
+                scaleY = 1f - (0.08f * morphProgress)
+                shape = dropletShape
+                clip = morphProgress > 0.02f
+                alpha = 1f
+              }
+              .then(
+                if (morphProgress > 0.02f) {
+                  Modifier.border(
+                    width = 1.5.dp,
+                    color = Color.White.copy(alpha = 0.55f),
+                    shape = dropletShape
+                  )
+                } else Modifier
+              )
+          } else Modifier
         )
-      } else {
-        FullScreenCallLayout(
-          primary = primary,
-          secondary = session.secondaryCall,
-          session = session,
-          recordingState = recordingState,
-          settings = settings,
-          availableSims = availableSims,
-          forceFullScreen = forceFullScreen,
-          showDtmf = showDtmf,
-          onToggleDtmf = {
-            val next = !showDtmf
-            showDtmf = next
-            onToggleDialpad?.invoke(next)
-          },
-          onCollapseToCompact = {
-            isExpanded = false
-            onUiExpandedChanged?.invoke(false)
-          },
-          onReturnToGame = onReturnToGame,
-          onAnswer = onAnswer,
-          onDecline = { onDecline(null) },
-          onOpenSmsReply = { showQuickSmsDialog = true },
-          onSilence = onSilence,
-          onEndCall = onEndCall,
-          onSelectPhoneAccount = onSelectPhoneAccount,
-          onToggleMute = onToggleMute,
-          onToggleSpeaker = onToggleSpeaker,
-          onSelectBluetooth = onSelectBluetooth,
-          onToggleHold = onToggleHold,
-          onSwapCalls = onSwapCalls,
-          onMergeCalls = onMergeCalls,
-          onAddCall = onAddCall,
-          onToggleRecord = onToggleRecord,
-          onTogglePauseResumeRecord = onTogglePauseResumeRecord,
-          onPlayDtmf = onPlayDtmf,
-          onStopDtmf = onStopDtmf
+    ) {
+      if (isExpanded && !isPinchMinimized) {
+        ThemeBackgroundImageLayer(
+          transform = resolvedCallTheme.bgImage,
+          lowRamMode = settings.lowRamMode
         )
       }
+
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .safeDrawingPadding()
+          .padding(horizontal = 14.dp, vertical = 10.dp)
+      ) {
+        when {
+          isPinchMinimized -> {
+            PinchedCompactCallPill(
+              primary = primary,
+              isRinging = isRinging,
+              durationSeconds = session.activeDurationSeconds,
+              answerOverride = resolvedCallTheme.buttons["answer_btn"],
+              declineOverride = resolvedCallTheme.buttons["decline_btn"],
+              endOverride = resolvedCallTheme.buttons["end_btn"],
+              onExpand = { onSetPinchMinimized?.invoke(false) },
+              onAnswer = onAnswer,
+              onDecline = { onDecline(null) },
+              onEndCall = onEndCall,
+              onDragChanged = { dragging, overDustbin ->
+                isDraggingPill = dragging
+                isOverDustbin = overDustbin
+              },
+              onDroppedInDustbin = {
+                onDismissToDustbin?.invoke()
+                onSetPinchMinimized?.invoke(false)
+                onReturnToGame()
+              },
+              modifier = Modifier.align(Alignment.TopCenter)
+            )
+          }
+          !isExpanded -> {
+            CompactGameCallCard(
+              primary = primary,
+              session = session,
+              recordingState = recordingState,
+              settings = settings,
+              resolvedTheme = resolvedCallTheme,
+              onAnswer = onAnswer,
+              onDecline = { onDecline(null) },
+              onOpenSmsReply = { showQuickSmsDialog = true },
+              onSilence = onSilence,
+              onEndCall = onEndCall,
+              onToggleMute = onToggleMute,
+              onToggleSpeaker = onToggleSpeaker,
+              onToggleRecord = onToggleRecord,
+              onTogglePauseResumeRecord = onTogglePauseResumeRecord,
+              onExpand = {
+                isExpanded = true
+                onUiExpandedChanged?.invoke(true)
+              },
+              onReturnToGame = onReturnToGame,
+              modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = 520.dp)
+            )
+          }
+          else -> {
+            val dragToMinimizeMod = if (isRinging && !forceFullScreen) {
+              Modifier.pointerInput(primary.callId) {
+                detectVerticalDragGestures(
+                  onDragEnd = {
+                    val progress = LiquidDropletMath.morphProgress(rawIncomingDragY, morphThresholdPx)
+                    if (LiquidDropletMath.shouldCollapseOnRelease(progress, dragVelocityY)) {
+                      rawIncomingDragY = 0f
+                      isExpanded = false
+                      onUiExpandedChanged?.invoke(false)
+                    } else {
+                      rawIncomingDragY = 0f
+                    }
+                    dragVelocityY = 0f
+                  },
+                  onDragCancel = {
+                    rawIncomingDragY = 0f
+                    dragVelocityY = 0f
+                  }
+                ) { change, dragAmount ->
+                  change.consume()
+                  dragVelocityY = dragAmount * 60f
+                  rawIncomingDragY = (rawIncomingDragY + dragAmount).coerceIn(-morphThresholdPx * 1.15f, 0f)
+                }
+              }
+            } else Modifier
+
+            FullScreenCallLayout(
+              primary = primary,
+              secondary = session.secondaryCall,
+              session = session,
+              recordingState = recordingState,
+              settings = settings,
+              resolvedTheme = resolvedCallTheme,
+              availableSims = availableSims,
+              forceFullScreen = forceFullScreen,
+              showDtmf = showDtmf,
+              dragUpHintVisible = isRinging && !forceFullScreen,
+              dragUpModifier = dragToMinimizeMod,
+              onToggleDtmf = {
+                val next = !showDtmf
+                showDtmf = next
+                onToggleDialpad?.invoke(next)
+              },
+              onCollapseToCompact = {
+                isExpanded = false
+                onUiExpandedChanged?.invoke(false)
+              },
+              onPinchMinimize = if (settings.twoFingerPinchMinimizeEnabled && !forceFullScreen && !isSelectAccount) {
+                { onSetPinchMinimized?.invoke(true) }
+              } else null,
+              onReturnToGame = onReturnToGame,
+              onAnswer = onAnswer,
+              onDecline = { onDecline(null) },
+              onOpenSmsReply = { showQuickSmsDialog = true },
+              onSilence = onSilence,
+              onEndCall = onEndCall,
+              onSelectPhoneAccount = onSelectPhoneAccount,
+              onToggleMute = onToggleMute,
+              onToggleSpeaker = onToggleSpeaker,
+              onSelectBluetooth = onSelectBluetooth,
+              onToggleHold = onToggleHold,
+              onSwapCalls = onSwapCalls,
+              onMergeCalls = onMergeCalls,
+              onAddCall = onAddCall,
+              onToggleRecord = onToggleRecord,
+              onTogglePauseResumeRecord = onTogglePauseResumeRecord,
+              onPlayDtmf = onPlayDtmf,
+              onStopDtmf = onStopDtmf
+            )
+          }
+        }
+      }
+    }
+
+    if (isDraggingPill) {
+      PopupDustbinTarget(
+        isHovered = isOverDustbin,
+        themeConfig = themeCfg,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .safeDrawingPadding()
+          .padding(bottom = 26.dp)
+      )
     }
 
     // Proximity sensor blackout accidental-touch shield when phone is held near the ear
@@ -319,12 +507,147 @@ fun InCallScreen(
   }
 }
 
+/**
+ * Ultra-compact two-finger pinch call pill:
+ * - Incoming ringing: ONLY caller name + Accept (Green) and Decline (Red)
+ * - Ongoing call: ONLY caller name + timer + End Call (Red)
+ */
+@Composable
+private fun PinchedCompactCallPill(
+  primary: CallEntryUi,
+  isRinging: Boolean,
+  durationSeconds: Long,
+  answerOverride: ButtonStyleConfig?,
+  declineOverride: ButtonStyleConfig?,
+  endOverride: ButtonStyleConfig?,
+  onExpand: () -> Unit,
+  onAnswer: () -> Unit,
+  onDecline: () -> Unit,
+  onEndCall: () -> Unit,
+  onDragChanged: (Boolean, Boolean) -> Unit,
+  onDroppedInDustbin: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val sonic = LocalSonicColors.current
+  val themeCfg = sonic.themeConfig
+  val pillAccent = Color(themeCfg.dynamicIslandAccentArgb)
+  val pillCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(18, 36).dp
+  var offsetX by remember { mutableFloatStateOf(0f) }
+  var offsetY by remember { mutableFloatStateOf(0f) }
+
+  val answerColor = answerOverride?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
+  val declineColor = declineOverride?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
+  val endColor = endOverride?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
+
+  LiquidGlassSurface(
+    shape = RoundedCornerShape(pillCorner),
+    baseColor = Color(themeCfg.dynamicIslandBgArgb),
+    accentTint = pillAccent,
+    glassOpacityOverride = themeCfg.dynamicIslandAlpha,
+    modifier = modifier
+      .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+      .widthIn(max = 360.dp)
+      .fillMaxWidth()
+      .padding(horizontal = 12.dp, vertical = 8.dp)
+      .pointerInput(primary.callId, isRinging) {
+        detectDragGestures(
+          onDragStart = {
+            if (!isRinging) onDragChanged(true, offsetY >= 240f)
+          },
+          onDrag = { change, dragAmount ->
+            change.consume()
+            offsetX = (offsetX + dragAmount.x).coerceIn(-160f, 160f)
+            offsetY = (offsetY + dragAmount.y).coerceIn(-24f, 650f)
+            if (!isRinging) onDragChanged(true, offsetY >= 240f)
+          },
+          onDragEnd = {
+            val drop = !isRinging && offsetY >= 240f
+            onDragChanged(false, false)
+            if (drop) {
+              offsetX = 0f
+              offsetY = 0f
+              onDroppedInDustbin()
+            }
+          },
+          onDragCancel = {
+            onDragChanged(false, false)
+          }
+        )
+      }
+      .testTag("pinched_compact_call_pill")
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clickable(onClick = onExpand)
+        .padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = Color.White,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        Text(
+          text = if (isRinging) "Tap pill to expand" else "${PhoneNumberUtils.formatCallTimer(durationSeconds)} • Tap to expand",
+          style = MaterialTheme.typography.labelSmall,
+          color = pillAccent,
+          maxLines = 1
+        )
+      }
+
+      if (isRinging) {
+        Box(
+          modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(declineColor)
+            .clickable(onClick = onDecline)
+            .testTag("pinched_decline_btn"),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(Icons.Default.CallEnd, contentDescription = "Decline", tint = Color.White, modifier = Modifier.size(21.dp))
+        }
+        Box(
+          modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(answerColor)
+            .clickable(onClick = onAnswer)
+            .testTag("pinched_answer_btn"),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(Icons.Default.Call, contentDescription = "Accept", tint = Color.Black, modifier = Modifier.size(21.dp))
+        }
+      } else {
+        Box(
+          modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(endColor)
+            .clickable(onClick = onEndCall)
+            .testTag("pinched_end_btn"),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(21.dp))
+        }
+      }
+    }
+  }
+}
+
 @Composable
 private fun CompactGameCallCard(
   primary: CallEntryUi,
   session: CallSessionState,
   recordingState: RecordingState,
   settings: SonicSettings,
+  resolvedTheme: ResolvedScreenTheme,
   onAnswer: () -> Unit,
   onDecline: () -> Unit,
   onOpenSmsReply: () -> Unit,
@@ -341,14 +664,18 @@ private fun CompactGameCallCard(
   val sonic = LocalSonicColors.current
   val themeCfg = sonic.themeConfig
   val isRinging = primary.state == Call.STATE_RINGING
-  val cardCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(14, 32).dp
+  val cardCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(14, 34).dp
 
-  Surface(
+  val answerColor = resolvedTheme.buttons["answer_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
+  val declineColor = resolvedTheme.buttons["decline_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
+
+  LiquidGlassSurface(
     shape = RoundedCornerShape(cardCorner),
-    color = Color(themeCfg.dynamicIslandBgArgb).copy(alpha = themeCfg.dynamicIslandAlpha.coerceIn(0.6f, 1.0f)),
+    baseColor = Color(themeCfg.dynamicIslandBgArgb),
+    accentTint = Color(resolvedTheme.accentColorArgb),
+    glassOpacityOverride = themeCfg.dynamicIslandAlpha.coerceIn(0.55f, 0.96f),
     modifier = modifier
       .fillMaxWidth()
-      .border(1.dp, Color(themeCfg.dynamicIslandAccentArgb).copy(alpha = 0.5f), RoundedCornerShape(cardCorner))
       .testTag("compact_game_call_card")
   ) {
     Column(
@@ -378,7 +705,7 @@ private fun CompactGameCallCard(
               if (!primary.identity.displayName.isNullOrBlank()) append(" • ${primary.number}")
             },
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF9AA0A6),
+            color = Color(0xFFB4BCC8),
             fontFamily = settings.numberFont.toFontFamily(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -412,8 +739,8 @@ private fun CompactGameCallCard(
           answerMode = settings.answerGestureMode,
           declineMode = settings.declineGestureMode,
           sensitivity = settings.gestureSensitivity,
-          callColor = sonic.callGreen,
-          declineColor = sonic.declineRed,
+          callColor = answerColor,
+          declineColor = declineColor,
           onAnswer = onAnswer,
           onDecline = onDecline
         )
@@ -460,7 +787,7 @@ private fun CompactGameCallCard(
             icon = Icons.Default.CallEnd,
             label = "End",
             active = true,
-            activeTint = sonic.declineRed,
+            activeTint = declineColor,
             onClick = onEndCall
           )
         }
@@ -482,11 +809,15 @@ private fun FullScreenCallLayout(
   session: CallSessionState,
   recordingState: RecordingState,
   settings: SonicSettings,
+  resolvedTheme: ResolvedScreenTheme,
   availableSims: List<SimAccountInfo>,
   forceFullScreen: Boolean,
   showDtmf: Boolean,
+  dragUpHintVisible: Boolean,
+  dragUpModifier: Modifier,
   onToggleDtmf: () -> Unit,
   onCollapseToCompact: () -> Unit,
+  onPinchMinimize: (() -> Unit)?,
   onReturnToGame: () -> Unit,
   onAnswer: () -> Unit,
   onDecline: () -> Unit,
@@ -511,6 +842,12 @@ private fun FullScreenCallLayout(
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
   val primaryTextColor = if (sonic.themeConfig.isDark) Color.White else MaterialTheme.colorScheme.onBackground
 
+  val answerColor = resolvedTheme.buttons["answer_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
+  val declineColor = resolvedTheme.buttons["decline_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
+  val endOverride = resolvedTheme.buttons["end_btn"]
+  val endColor = endOverride?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
+  val endSize = (endOverride?.heightDp ?: 70).coerceIn(52, 92).dp
+
   Column(
     modifier = Modifier
       .fillMaxSize()
@@ -530,9 +867,10 @@ private fun FullScreenCallLayout(
         Spacer(Modifier.size(48.dp))
       }
       primary.simLabel?.let { sim ->
-        Surface(
-          shape = RoundedCornerShape(50),
-          color = Color(0xFF1A1C20)
+        LiquidGlassSurface(
+          cornerRadius = 50.dp,
+          baseColor = Color(0xFF1A1C20),
+          accentTint = Color(resolvedTheme.accentColorArgb)
         ) {
           Text(
             text = sim,
@@ -544,59 +882,74 @@ private fun FullScreenCallLayout(
       }
       if (!isRinging) {
         TextButton(onClick = onReturnToGame) {
-          Text("Minimize", color = Color(0xFF9AA0A6))
+          Text("Minimize", color = Color(0xFFB4BCC8))
         }
       } else {
         Spacer(Modifier.size(48.dp))
       }
     }
 
-    Spacer(Modifier.height(18.dp))
+    // Upper caller identity zone supports smooth Liquid Glass upward drag-to-minimize when ringing
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .then(dragUpModifier),
+      horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+      Spacer(Modifier.height(14.dp))
 
-    ContactAvatar(
-      name = primary.identity.displayName ?: primary.number,
-      photoUri = primary.identity.photoUri,
-      size = 96.dp
-    )
+      ContactAvatar(
+        name = primary.identity.displayName ?: primary.number,
+        photoUri = primary.identity.photoUri,
+        size = 96.dp
+      )
 
-    Spacer(Modifier.height(16.dp))
+      Spacer(Modifier.height(14.dp))
 
-    Text(
-      text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
-      style = MaterialTheme.typography.headlineMedium,
-      color = primaryTextColor,
-      fontFamily = settings.contactFont.toFontFamily()
-    )
-    if (!primary.identity.displayName.isNullOrBlank()) {
       Text(
-        text = primary.number,
+        text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
+        style = MaterialTheme.typography.headlineMedium,
+        color = primaryTextColor,
+        fontFamily = settings.contactFont.toFontFamily()
+      )
+      if (!primary.identity.displayName.isNullOrBlank()) {
+        Text(
+          text = primary.number,
+          style = MaterialTheme.typography.titleMedium,
+          color = Color(0xFFA6B0BE),
+          fontFamily = settings.numberFont.toFontFamily()
+        )
+      }
+
+      Spacer(Modifier.height(8.dp))
+
+      Text(
+        text = callStateLabel(primary.state, session.activeDurationSeconds),
         style = MaterialTheme.typography.titleMedium,
-        color = Color(0xFF9AA0A6),
+        color = Color(resolvedTheme.accentColorArgb),
         fontFamily = settings.numberFont.toFontFamily()
       )
-    }
 
-    Spacer(Modifier.height(8.dp))
-
-    Text(
-      text = callStateLabel(primary.state, session.activeDurationSeconds),
-      style = MaterialTheme.typography.titleMedium,
-      color = sonic.callGreen,
-      fontFamily = settings.numberFont.toFontFamily()
-    )
-
-    Spacer(Modifier.height(8.dp))
-    CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
-    primary.identity.externalStatusNote?.let { note ->
-      Spacer(Modifier.height(4.dp))
-      Text(note, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA0A6))
+      Spacer(Modifier.height(8.dp))
+      CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
+      primary.identity.externalStatusNote?.let { note ->
+        Spacer(Modifier.height(4.dp))
+        Text(note, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA0A6))
+      }
+      if (dragUpHintVisible) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+          text = "Drag up to minimize into Liquid Pill",
+          style = MaterialTheme.typography.labelSmall,
+          color = Color(0xFF90A4AE)
+        )
+      }
     }
 
     secondary?.let { sec ->
       Spacer(Modifier.height(10.dp))
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF16181C),
+      LiquidGlassSurface(
+        cornerRadius = 16.dp,
         modifier = Modifier.fillMaxWidth()
       ) {
         Row(
@@ -607,7 +960,7 @@ private fun FullScreenCallLayout(
           Text(
             text = "On Hold: ${sec.identity.displayName ?: sec.number}",
             style = MaterialTheme.typography.bodyMedium,
-            color = Color.White
+            color = primaryTextColor
           )
           TextButton(onClick = onSwapCalls) { Text("Swap") }
         }
@@ -677,14 +1030,13 @@ private fun FullScreenCallLayout(
         Text("Select SIM Card", style = MaterialTheme.typography.titleMedium, color = primaryTextColor)
         availableSims.forEach { sim ->
           val handle = sim.phoneAccountHandle ?: return@forEach
-          Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF16191D),
+          LiquidGlassSurface(
+            cornerRadius = 18.dp,
+            accentTint = Color(sim.colorArgb),
+            onClick = { onSelectPhoneAccount(handle) },
             modifier = Modifier
               .widthIn(max = 360.dp)
               .fillMaxWidth()
-              .border(1.dp, Color(sim.colorArgb).copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-              .clickable { onSelectPhoneAccount(handle) }
           ) {
             Row(
               modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -702,7 +1054,7 @@ private fun FullScreenCallLayout(
         Spacer(Modifier.height(8.dp))
         Surface(
           shape = CircleShape,
-          color = sonic.declineRed,
+          color = endColor,
           modifier = Modifier
             .size(68.dp)
             .clip(CircleShape)
@@ -731,13 +1083,18 @@ private fun FullScreenCallLayout(
           Spacer(Modifier.width(6.dp))
           Text("Reply SMS", color = primaryTextColor)
         }
+        if (onPinchMinimize != null) {
+          TextButton(onClick = onPinchMinimize) {
+            Text("Compact", color = primaryTextColor)
+          }
+        }
       }
       IncomingProtectedControls(
         answerMode = settings.answerGestureMode,
         declineMode = settings.declineGestureMode,
         sensitivity = settings.gestureSensitivity,
-        callColor = sonic.callGreen,
-        declineColor = sonic.declineRed,
+        callColor = answerColor,
+        declineColor = declineColor,
         onAnswer = onAnswer,
         onDecline = onDecline
       )
@@ -754,9 +1111,9 @@ private fun FullScreenCallLayout(
         )
         Surface(
           shape = CircleShape,
-          color = sonic.declineRed,
+          color = endColor,
           modifier = Modifier
-            .size(70.dp)
+            .size(endSize)
             .clip(CircleShape)
             .clickable(onClick = onEndCall)
             .testTag("end_call_button")
@@ -854,9 +1211,15 @@ private fun FullScreenCallLayout(
         Spacer(Modifier.height(6.dp))
         Surface(
           shape = CircleShape,
-          color = sonic.declineRed,
+          color = endColor,
           modifier = Modifier
-            .size(70.dp)
+            .offset {
+              IntOffset(
+                (endOverride?.offsetXDp ?: 0f).dp.roundToPx(),
+                (endOverride?.offsetYDp ?: 0f).dp.roundToPx()
+              )
+            }
+            .size(endSize)
             .clip(CircleShape)
             .clickable(onClick = onEndCall)
             .testTag("end_call_button")
@@ -920,30 +1283,29 @@ private fun CallGridButton(
   onClick: () -> Unit
 ) {
   Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    Box(
-      modifier = Modifier
-        .size(62.dp)
-        .clip(CircleShape)
-        .background(
-          when {
-            !enabled -> Color(0xFF121417)
-            active -> Color.White
-            else -> Color(0xFF1C1F24)
-          }
-        )
-        .clickable(enabled = enabled, onClick = onClick),
-      contentAlignment = Alignment.Center
+    LiquidGlassSurface(
+      shape = CircleShape,
+      baseColor = when {
+        !enabled -> Color(0xFF121417)
+        active -> Color.White
+        else -> Color(0xFF1C232E)
+      },
+      glassOpacityOverride = if (active) 0.96f else 0.72f,
+      onClick = if (enabled) onClick else null,
+      modifier = Modifier.size(62.dp)
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = label,
-        tint = when {
-          !enabled -> Color(0xFF555961)
-          active -> Color.Black
-          else -> Color.White
-        },
-        modifier = Modifier.size(26.dp)
-      )
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = when {
+            !enabled -> Color(0xFF555961)
+            active -> Color.Black
+            else -> Color.White
+          },
+          modifier = Modifier.size(26.dp)
+        )
+      }
     }
     Spacer(Modifier.height(6.dp))
     Text(
@@ -974,18 +1336,18 @@ private fun DtmfKeypadOverlay(
     rows.forEach { row ->
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         row.forEach { ch ->
-          Box(
-            modifier = Modifier
-              .size(56.dp)
-              .clip(CircleShape)
-              .background(Color(0xFF1A1D22))
-              .clickable {
-                onPlay(ch)
-                onStop()
-              },
-            contentAlignment = Alignment.Center
+          LiquidGlassSurface(
+            shape = CircleShape,
+            baseColor = Color(0xFF1A1D22),
+            onClick = {
+              onPlay(ch)
+              onStop()
+            },
+            modifier = Modifier.size(56.dp)
           ) {
-            Text(ch.toString(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              Text(ch.toString(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+            }
           }
         }
       }

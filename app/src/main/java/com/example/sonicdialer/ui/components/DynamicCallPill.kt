@@ -4,14 +4,15 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,11 +32,11 @@ import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,17 +45,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.sonicdialer.telecom.CallSessionState
+import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
+import kotlin.math.roundToInt
 
 /**
- * Dynamic Island-style active call pill.
- * Uses active SonicThemeConfig background, accent, corner radius, transparency, and compact/expanded defaults.
+ * Liquid Glass Dynamic Island active call pill with drag-to-dustbin visual dismissal.
+ * Visual dismissal hides ONLY the pill; the active call and persistent notification stay alive.
  */
 @Composable
 fun DynamicCallPill(
@@ -67,11 +72,15 @@ fun DynamicCallPill(
   onDecline: () -> Unit = {},
   desiredExpanded: Boolean? = null,
   onExpandedChanged: ((Boolean) -> Unit)? = null,
+  onDragStateChanged: ((dragging: Boolean, dragDeltaY: Float) -> Unit)? = null,
+  onDismissToDustbin: (() -> Unit)? = null,
+  onLongPressCustomize: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val primary = session.primaryCall ?: return
   val sonic = LocalSonicColors.current
   val themeCfg = sonic.themeConfig
+  val resolvedIsland = remember(themeCfg) { themeCfg.resolveForScreen(ThemeTargetScreen.DYNAMIC_ISLAND) }
   val isRinging = primary.state == Call.STATE_RINGING
   val defaultExpanded = !sonic.settings.dynamicIslandCompactDefault
   var expanded by remember(primary.callId) {
@@ -84,9 +93,12 @@ fun DynamicCallPill(
     }
   }
 
-  val pillBg = Color(themeCfg.dynamicIslandBgArgb).copy(alpha = themeCfg.dynamicIslandAlpha.coerceIn(0.55f, 1.0f))
-  val pillAccent = Color(themeCfg.dynamicIslandAccentArgb)
-  val pillCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(12, 36).dp
+  var dragOffsetX by remember(primary.callId) { mutableFloatStateOf(0f) }
+  var dragOffsetY by remember(primary.callId) { mutableFloatStateOf(0f) }
+
+  val pillBg = Color(resolvedIsland.surfaceColorArgb)
+  val pillAccent = Color(resolvedIsland.accentColorArgb)
+  val pillCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(14, 36).dp
   val pillShape = RoundedCornerShape(pillCorner)
 
   val callerLabel = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number
@@ -100,17 +112,53 @@ fun DynamicCallPill(
     else -> "Active"
   }
 
-  Surface(
+  val dragModifier = if (!isRinging && onDismissToDustbin != null) {
+    Modifier.pointerInput(primary.callId) {
+      detectDragGestures(
+        onDragStart = {
+          onDragStateChanged?.invoke(true, dragOffsetY)
+        },
+        onDrag = { change, dragAmount ->
+          change.consume()
+          dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-180f, 180f)
+          dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(-60f, 420f)
+          onDragStateChanged?.invoke(true, dragOffsetY)
+        },
+        onDragEnd = {
+          val shouldDismiss = dragOffsetY >= 190f
+          onDragStateChanged?.invoke(false, 0f)
+          dragOffsetX = 0f
+          dragOffsetY = 0f
+          if (shouldDismiss) {
+            onDismissToDustbin()
+          }
+        },
+        onDragCancel = {
+          onDragStateChanged?.invoke(false, 0f)
+          dragOffsetX = 0f
+          dragOffsetY = 0f
+        }
+      )
+    }
+  } else {
+    Modifier
+  }
+
+  LiquidGlassSurface(
     shape = pillShape,
-    color = pillBg,
+    baseColor = pillBg,
+    accentTint = pillAccent,
+    glassOpacityOverride = themeCfg.dynamicIslandAlpha.coerceIn(0.45f, 0.96f),
+    onLongPressCustomize = onLongPressCustomize,
     modifier = modifier
+      .offset { IntOffset(dragOffsetX.roundToInt(), dragOffsetY.roundToInt()) }
       .widthIn(max = 560.dp)
       .fillMaxWidth()
       .padding(horizontal = 16.dp, vertical = 6.dp)
-      .border(1.dp, pillAccent.copy(alpha = 0.5f), pillShape)
+      .then(dragModifier)
       .testTag("dynamic_call_pill")
   ) {
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -121,7 +169,7 @@ fun DynamicCallPill(
           modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(pillAccent.copy(alpha = 0.16f)),
+            .background(pillAccent.copy(alpha = 0.20f)),
           contentAlignment = Alignment.Center
         ) {
           Icon(
@@ -212,7 +260,7 @@ fun DynamicCallPill(
             Icon(
               imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
               contentDescription = if (expanded) "Collapse call pill" else "Expand call pill",
-              tint = Color(0xFFB0B6BE)
+              tint = Color(0xFFD0D8E4)
             )
           }
 
@@ -277,7 +325,7 @@ private fun PillQuickAction(
   Row(
     modifier = Modifier
       .clip(RoundedCornerShape(18.dp))
-      .background(if (active) Color.White else Color(0xFF1A1D22))
+      .background(if (active) Color.White else Color.White.copy(alpha = 0.10f))
       .clickable(onClick = onClick)
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,

@@ -108,6 +108,11 @@ class SonicPreferencesRepository(private val context: Context) {
     val AI_DAILY_LIMIT = intPreferencesKey("ai_daily_limit")
     val AI_LANGUAGE = stringPreferencesKey("ai_language")
     val REMOTE_THEME_CATALOGUE_URL = stringPreferencesKey("remote_theme_catalogue_url")
+    val TWO_FINGER_PINCH_MINIMIZE = booleanPreferencesKey("two_finger_pinch_minimize")
+    val LONG_PRESS_CUSTOMIZATION = booleanPreferencesKey("long_press_customization")
+    val LIQUID_GLASS_INTENSITY = floatPreferencesKey("liquid_glass_intensity")
+    val VOICE_HISTORY_ENABLED = booleanPreferencesKey("voice_history_enabled")
+    val VOICE_TTS_FEEDBACK_ENABLED = booleanPreferencesKey("voice_tts_feedback_enabled")
   }
 
   val settingsFlow: Flow<SonicSettings> = context.sonicDataStore.data
@@ -187,6 +192,11 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.AI_DAILY_LIMIT] = next.aiDailyRequestLimit.coerceIn(5, 500)
       prefs[Keys.AI_LANGUAGE] = next.aiPreferredLanguage.name
       prefs[Keys.REMOTE_THEME_CATALOGUE_URL] = next.remoteThemeCatalogueUrl
+      prefs[Keys.TWO_FINGER_PINCH_MINIMIZE] = next.twoFingerPinchMinimizeEnabled
+      prefs[Keys.LONG_PRESS_CUSTOMIZATION] = next.longPressCustomizationEnabled
+      prefs[Keys.LIQUID_GLASS_INTENSITY] = next.liquidGlassIntensity.coerceIn(0f, 1f)
+      prefs[Keys.VOICE_HISTORY_ENABLED] = next.voiceHistoryEnabled
+      prefs[Keys.VOICE_TTS_FEEDBACK_ENABLED] = next.voiceTtsFeedbackEnabled
     }
   }
 
@@ -264,7 +274,12 @@ class SonicPreferencesRepository(private val context: Context) {
       aiTotalTokensEstimate = (prefs[Keys.AI_TOTAL_TOKENS] ?: 0L).coerceAtLeast(0L),
       aiDailyRequestLimit = (prefs[Keys.AI_DAILY_LIMIT] ?: 60).coerceIn(5, 500),
       aiPreferredLanguage = enumOrDefault(prefs[Keys.AI_LANGUAGE], AiLanguageOption.AUTO),
-      remoteThemeCatalogueUrl = prefs[Keys.REMOTE_THEME_CATALOGUE_URL] ?: ""
+      remoteThemeCatalogueUrl = prefs[Keys.REMOTE_THEME_CATALOGUE_URL] ?: "",
+      twoFingerPinchMinimizeEnabled = prefs[Keys.TWO_FINGER_PINCH_MINIMIZE] ?: true,
+      longPressCustomizationEnabled = prefs[Keys.LONG_PRESS_CUSTOMIZATION] ?: true,
+      liquidGlassIntensity = (prefs[Keys.LIQUID_GLASS_INTENSITY] ?: 0.85f).coerceIn(0f, 1f),
+      voiceHistoryEnabled = prefs[Keys.VOICE_HISTORY_ENABLED] ?: true,
+      voiceTtsFeedbackEnabled = prefs[Keys.VOICE_TTS_FEEDBACK_ENABLED] ?: false
     )
   }
 

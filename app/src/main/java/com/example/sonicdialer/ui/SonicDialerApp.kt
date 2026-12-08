@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.Dialpad
@@ -44,9 +47,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -80,17 +81,26 @@ import androidx.navigation.compose.rememberNavController
 import com.example.sonicdialer.data.model.NavLayoutOption
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.components.DynamicCallPill
+import com.example.sonicdialer.ui.components.LiquidGlassNavBar
+import com.example.sonicdialer.ui.components.LiquidGlassSurface
+import com.example.sonicdialer.ui.components.LiquidNavItem
+import com.example.sonicdialer.ui.components.PinchGestureMath
+import com.example.sonicdialer.ui.components.PopupDustbinTarget
+import com.example.sonicdialer.ui.components.ThemeBackgroundImageLayer
 import com.example.sonicdialer.ui.screens.AiSettingsScreen
 import com.example.sonicdialer.ui.screens.AnalyticsAutomationScreen
 import com.example.sonicdialer.ui.screens.ContactsScreen
 import com.example.sonicdialer.ui.screens.DialerScreen
+import com.example.sonicdialer.ui.screens.IncomingCallThemeEditorScreen
 import com.example.sonicdialer.ui.screens.PhysicalButtonsScreen
 import com.example.sonicdialer.ui.screens.RecentsScreen
 import com.example.sonicdialer.ui.screens.SettingsScreen
 import com.example.sonicdialer.ui.screens.ShieldAndRecordingsScreen
 import com.example.sonicdialer.ui.screens.SonicAssistantScreen
 import com.example.sonicdialer.ui.screens.ThemeStudioScreen
+import com.example.sonicdialer.ui.screens.VisualPositionEditorScreen
 import com.example.sonicdialer.ui.viewmodel.DialerViewModel
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.SonicDialerTheme
@@ -104,24 +114,19 @@ object SonicRoutes {
   const val SETTINGS = "settings"
   const val PHYSICAL_BUTTONS = "physical_buttons"
   const val THEME_STUDIO = "theme_studio"
+  const val VISUAL_EDITOR = "visual_editor"
+  const val INCOMING_THEME_EDITOR = "incoming_theme_editor"
   const val ASSISTANT = "assistant"
   const val AI_SETTINGS = "ai_settings"
   const val ANALYTICS = "analytics"
 }
 
-private data class NavTab(
-  val route: String,
-  val label: String,
-  val selectedIcon: ImageVector,
-  val unselectedIcon: ImageVector
-)
-
-private val TABS = listOf(
-  NavTab(SonicRoutes.DIALER, "Keypad", Icons.Filled.Dialpad, Icons.Outlined.Dialpad),
-  NavTab(SonicRoutes.RECENTS, "Recents", Icons.Filled.History, Icons.Outlined.History),
-  NavTab(SonicRoutes.CONTACTS, "Contacts", Icons.Filled.People, Icons.Outlined.People),
-  NavTab(SonicRoutes.SHIELD, "Shield", Icons.Filled.Shield, Icons.Outlined.Shield),
-  NavTab(SonicRoutes.SETTINGS, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+private val LIQUID_TABS = listOf(
+  LiquidNavItem(SonicRoutes.DIALER, "Keypad", Icons.Filled.Dialpad, Icons.Outlined.Dialpad),
+  LiquidNavItem(SonicRoutes.RECENTS, "Recents", Icons.Filled.History, Icons.Outlined.History),
+  LiquidNavItem(SonicRoutes.CONTACTS, "Contacts", Icons.Filled.People, Icons.Outlined.People),
+  LiquidNavItem(SonicRoutes.SHIELD, "Shield", Icons.Filled.Shield, Icons.Outlined.Shield),
+  LiquidNavItem(SonicRoutes.SETTINGS, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
 private val MAIN_TAB_ROUTES = setOf(
@@ -131,6 +136,17 @@ private val MAIN_TAB_ROUTES = setOf(
   SonicRoutes.SHIELD,
   SonicRoutes.SETTINGS
 )
+
+private fun routeToThemeTarget(route: String): ThemeTargetScreen = when (route) {
+  SonicRoutes.DIALER -> ThemeTargetScreen.DIAL_PAD
+  SonicRoutes.RECENTS -> ThemeTargetScreen.CALL_HISTORY
+  SonicRoutes.CONTACTS -> ThemeTargetScreen.CONTACTS
+  SonicRoutes.SHIELD -> ThemeTargetScreen.SONIC_SHIELD
+  SonicRoutes.SETTINGS -> ThemeTargetScreen.SETTINGS
+  SonicRoutes.THEME_STUDIO -> ThemeTargetScreen.THEME_STUDIO
+  SonicRoutes.ASSISTANT -> ThemeTargetScreen.AI_ASSISTANT
+  else -> ThemeTargetScreen.GLOBAL
+}
 
 @Composable
 fun SonicDialerApp(
@@ -142,6 +158,10 @@ fun SonicDialerApp(
   val activeTheme by viewModel.activeTheme.collectAsStateWithLifecycle()
   val previousTheme by viewModel.previousTheme.collectAsStateWithLifecycle()
   val savedThemes by viewModel.savedThemes.collectAsStateWithLifecycle()
+  val canUndoTheme by viewModel.canUndoTheme.collectAsStateWithLifecycle()
+  val canRedoTheme by viewModel.canRedoTheme.collectAsStateWithLifecycle()
+  val editorTargetScreen by viewModel.editorTargetScreen.collectAsStateWithLifecycle()
+  val editorTargetButtonId by viewModel.editorTargetButtonId.collectAsStateWithLifecycle()
   val remoteThemes by viewModel.remoteThemes.collectAsStateWithLifecycle()
   val remoteThemeStatus by viewModel.remoteThemeStatus.collectAsStateWithLifecycle()
   val isRemoteThemesLoading by viewModel.isRemoteThemesLoading.collectAsStateWithLifecycle()
@@ -192,6 +212,9 @@ fun SonicDialerApp(
   var dismissDefaultBanner by remember { mutableStateOf(false) }
   var showSplash by remember { mutableStateOf(!skipSplash && requestedRoute == null) }
   val snackbarHostState = remember { SnackbarHostState() }
+
+  var isDraggingInAppPill by remember { mutableStateOf(false) }
+  var inAppPillDragY by remember { mutableStateOf(0f) }
 
   LaunchedEffect(showSplash) {
     if (showSplash) {
@@ -278,6 +301,9 @@ fun SonicDialerApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: SonicRoutes.RECENTS
     val isMainTab = currentRoute in MAIN_TAB_ROUTES
+    val resolvedCurrentTheme = remember(activeTheme, currentRoute) {
+      activeTheme.resolveForScreen(routeToThemeTarget(currentRoute))
+    }
     val hasAiKey = remember(settings.aiProvider, credentialRefreshTick) {
       viewModel.hasAiKeyConfigured(settings.aiProvider)
     }
@@ -310,49 +336,58 @@ fun SonicDialerApp(
         )
       )
     } else {
-      Modifier.background(MaterialTheme.colorScheme.background)
+      Modifier.background(Color(resolvedCurrentTheme.backgroundColorArgb))
     }
 
-    Box(modifier = Modifier.fillMaxSize().then(rootBackgroundModifier)) {
+    // Optional two-finger pinch gesture on main UI to collapse/restore Dynamic Island cleanly
+    val mainPinchModifier = if (settings.twoFingerPinchMinimizeEnabled && callSession.hasCalls) {
+      Modifier.pointerInput(callSession.hasCalls, callSession.isIslandExpanded) {
+        awaitEachGesture {
+          var cumulativeZoom = 1f
+          var triggered = false
+          while (true) {
+            val event = awaitPointerEvent()
+            if (event.changes.all { !it.pressed }) break
+            if (event.changes.count { it.pressed } == 2 && !triggered) {
+              cumulativeZoom *= event.calculateZoom()
+              if (PinchGestureMath.isPinchInTriggered(cumulativeZoom, 2, enabled = true)) {
+                triggered = true
+                viewModel.setIslandExpanded(false)
+              }
+            }
+          }
+        }
+      }
+    } else Modifier
+
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .then(rootBackgroundModifier)
+        .then(mainPinchModifier)
+    ) {
+      ThemeBackgroundImageLayer(
+        transform = resolvedCurrentTheme.bgImage,
+        lowRamMode = settings.lowRamMode
+      )
+
       Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
           if (isMainTab && settings.navLayout == NavLayoutOption.BOTTOM_BAR) {
-            NavigationBar(
-              containerColor = Color(activeTheme.backgroundColorArgb).copy(alpha = 0.96f),
-              tonalElevation = 0.dp
-            ) {
-              TABS.forEach { tab ->
-                val selected = currentRoute == tab.route
-                NavigationBarItem(
-                  selected = selected,
-                  onClick = {
-                    navController.navigate(tab.route) {
-                      popUpTo(SonicRoutes.RECENTS) { saveState = true }
-                      launchSingleTop = true
-                      restoreState = true
-                    }
-                  },
-                  icon = {
-                    Icon(
-                      imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                      contentDescription = tab.label
-                    )
-                  },
-                  label = { Text(tab.label, maxLines = 1) },
-                  colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = sonic.callGreen,
-                    selectedTextColor = sonic.callGreen,
-                    indicatorColor = sonic.callGreen.copy(alpha = 0.14f),
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                  ),
-                  modifier = Modifier.testTag("nav_${tab.route}")
-                )
+            LiquidGlassNavBar(
+              items = LIQUID_TABS,
+              currentRoute = currentRoute,
+              onSelectRoute = { targetRoute ->
+                navController.navigate(targetRoute) {
+                  popUpTo(SonicRoutes.RECENTS) { saveState = true }
+                  launchSingleTop = true
+                  restoreState = true
+                }
               }
-            }
+            )
           }
         }
       ) { innerPadding ->
@@ -363,12 +398,12 @@ fun SonicDialerApp(
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
           if (isMainTab && settings.navLayout == NavLayoutOption.COMPACT_TOP_TABS) {
-            val selectedIndex = TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+            val selectedIndex = LIQUID_TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
             TabRow(
               selectedTabIndex = selectedIndex,
               containerColor = Color.Transparent
             ) {
-              TABS.forEach { tab ->
+              LIQUID_TABS.forEach { tab ->
                 Tab(
                   selected = currentRoute == tab.route,
                   onClick = {
@@ -386,43 +421,60 @@ fun SonicDialerApp(
 
           if (isMainTab) {
             QuickHubStrip(
-              onOpenAssistant = {
-                navController.navigate(SonicRoutes.ASSISTANT) { launchSingleTop = true }
-              },
-              onOpenThemeStudio = {
-                navController.navigate(SonicRoutes.THEME_STUDIO) { launchSingleTop = true }
-              },
-              onOpenAnalytics = {
-                navController.navigate(SonicRoutes.ANALYTICS) { launchSingleTop = true }
-              },
-              onOpenAiSettings = {
-                navController.navigate(SonicRoutes.AI_SETTINGS) { launchSingleTop = true }
-              }
+              onOpenAssistant = { navController.navigate(SonicRoutes.ASSISTANT) { launchSingleTop = true } },
+              onOpenThemeStudio = { navController.navigate(SonicRoutes.THEME_STUDIO) { launchSingleTop = true } },
+              onOpenAnalytics = { navController.navigate(SonicRoutes.ANALYTICS) { launchSingleTop = true } },
+              onOpenAiSettings = { navController.navigate(SonicRoutes.AI_SETTINGS) { launchSingleTop = true } }
             )
           }
 
-          // Dynamic Island-style active call indicator with expandable quick controls
+          // Dynamic Island OR 1-tap restore chip if visually dismissed to Dustbin
           if (callSession.hasCalls) {
-            DynamicCallPill(
-              session = callSession,
-              onOpenCallScreen = {
-                context.startActivity(
-                  Intent(context, InCallActivity::class.java).apply {
-                    addFlags(
-                      Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    )
-                  }
-                )
-              },
-              onToggleMute = viewModel::toggleCallMute,
-              onToggleSpeaker = viewModel::toggleCallSpeaker,
-              onEndCall = viewModel::endActiveCall,
-              onAnswer = viewModel::answerIncomingCall,
-              onDecline = viewModel::declineIncomingCall,
-              desiredExpanded = callSession.isIslandExpanded,
-              onExpandedChanged = viewModel::setIslandExpanded
-            )
+            if (callSession.isIslandDismissedVisually) {
+              LiquidGlassSurface(
+                cornerRadius = 50.dp,
+                accentTint = sonic.callGreen,
+                onClick = viewModel::restoreDynamicIsland,
+                modifier = Modifier
+                  .padding(horizontal = 16.dp, vertical = 4.dp)
+                  .testTag("restore_island_chip")
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  Icon(Icons.Default.PhoneInTalk, contentDescription = null, tint = sonic.callGreen, modifier = Modifier.size(16.dp))
+                  Text("Call Active • Tap to Restore Island", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
+              }
+            } else {
+              DynamicCallPill(
+                session = callSession,
+                onOpenCallScreen = {
+                  context.startActivity(
+                    Intent(context, InCallActivity::class.java).apply {
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                  )
+                },
+                onToggleMute = viewModel::toggleCallMute,
+                onToggleSpeaker = viewModel::toggleCallSpeaker,
+                onEndCall = viewModel::endActiveCall,
+                onAnswer = viewModel::answerIncomingCall,
+                onDecline = viewModel::declineIncomingCall,
+                desiredExpanded = callSession.isIslandExpanded,
+                onExpandedChanged = viewModel::setIslandExpanded,
+                onDragStateChanged = { dragging, dragY ->
+                  isDraggingInAppPill = dragging
+                  inAppPillDragY = dragY
+                },
+                onDismissToDustbin = viewModel::dismissDynamicIslandVisually,
+                onLongPressCustomize = {
+                  viewModel.openThemeEditorFor(ThemeTargetScreen.DYNAMIC_ISLAND, "dustbin", SonicRoutes.VISUAL_EDITOR)
+                }
+              )
+            }
           }
 
           // Default Phone Role Banner
@@ -497,7 +549,10 @@ fun SonicDialerApp(
                     viewModel.placeCall(number, slot, isVideo, askSim)
                   },
                   onSpeedDial = viewModel::dialSpeedDial,
-                  onSaveContact = viewModel::saveNewContact
+                  onSaveContact = viewModel::saveNewContact,
+                  onLongPressCustomize = { screen, buttonId ->
+                    viewModel.openThemeEditorFor(screen, buttonId, SonicRoutes.VISUAL_EDITOR)
+                  }
                 )
               }
 
@@ -651,6 +706,8 @@ fun SonicDialerApp(
                   activeTheme = activeTheme,
                   previousTheme = previousTheme,
                   savedThemes = savedThemes,
+                  canUndo = canUndoTheme,
+                  canRedo = canRedoTheme,
                   remoteThemes = remoteThemes,
                   remoteThemeStatus = remoteThemeStatus,
                   isRemoteLoading = isRemoteThemesLoading,
@@ -660,16 +717,68 @@ fun SonicDialerApp(
                   isPhotoThemeGenerating = isPhotoThemeGenerating,
                   photoThemeStatus = photoThemeStatus,
                   onApplyTheme = viewModel::applyTheme,
+                  onUndoTheme = viewModel::undoThemeChange,
+                  onRedoTheme = viewModel::redoThemeChange,
                   onRollbackTheme = viewModel::rollbackTheme,
                   onResetTheme = viewModel::resetThemeToDefault,
                   onSaveCustomTheme = viewModel::saveCustomTheme,
+                  onDuplicateTheme = viewModel::duplicateTheme,
+                  onRenameSavedTheme = viewModel::renameSavedTheme,
                   onDeleteSavedTheme = viewModel::deleteSavedTheme,
                   onImportThemeJson = viewModel::importThemeJson,
                   onExtractOfflinePhotoTheme = viewModel::extractOfflinePhotoTheme,
                   onGenerateAiPhotoTheme = viewModel::generateAiPhotoTheme,
+                  onImportScreenBgPhoto = viewModel::importThemeBackgroundPhoto,
+                  onClearScreenBgPhoto = { scr ->
+                    if (scr == ThemeTargetScreen.GLOBAL) {
+                      viewModel.applyTheme(activeTheme.copy(isBuiltIn = false, globalBgImage = null))
+                    } else {
+                      viewModel.updateScreenOverride(scr) { it.copy(bgImage = null) }
+                    }
+                  },
+                  onApplyScreenGlobally = viewModel::applyScreenOverrideGlobally,
+                  onOpenVisualPositionEditor = { scr ->
+                    viewModel.openThemeEditorFor(scr, null, SonicRoutes.VISUAL_EDITOR)
+                  },
+                  onOpenCallThemeEditor = { scr ->
+                    viewModel.openThemeEditorFor(scr, null, SonicRoutes.INCOMING_THEME_EDITOR)
+                  },
                   onFetchRemoteThemes = viewModel::fetchRemoteThemes,
                   onApplyRemoteTheme = viewModel::applyRemoteTheme,
                   onDeleteRemoteTheme = viewModel::deleteRemoteTheme,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.VISUAL_EDITOR) {
+                VisualPositionEditorScreen(
+                  activeTheme = activeTheme,
+                  initialScreen = editorTargetScreen,
+                  canUndo = canUndoTheme,
+                  canRedo = canRedoTheme,
+                  onUndo = viewModel::undoThemeChange,
+                  onRedo = viewModel::redoThemeChange,
+                  onUpdateButton = viewModel::updateButtonConfig,
+                  onResetScreen = viewModel::resetScreenOverride,
+                  onApplyScreenGlobally = viewModel::applyScreenOverrideGlobally,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.INCOMING_THEME_EDITOR) {
+                IncomingCallThemeEditorScreen(
+                  activeTheme = activeTheme,
+                  initialScreen = editorTargetScreen,
+                  initialButtonId = editorTargetButtonId,
+                  canUndo = canUndoTheme,
+                  canRedo = canRedoTheme,
+                  onUndo = viewModel::undoThemeChange,
+                  onRedo = viewModel::redoThemeChange,
+                  onUpdateScreenOverride = viewModel::updateScreenOverride,
+                  onUpdateButton = viewModel::updateButtonConfig,
+                  onImportScreenBgPhoto = viewModel::importThemeBackgroundPhoto,
+                  onImportButtonPhoto = viewModel::importButtonPhoto,
+                  onApplyScreenGlobally = viewModel::applyScreenOverrideGlobally,
                   onBack = { navController.popBackStack() }
                 )
               }
@@ -688,6 +797,13 @@ fun SonicDialerApp(
                   onSelectAmbiguousContact = viewModel::selectAmbiguousContact,
                   onChangeLanguage = { lang ->
                     viewModel.updateSettings { it.copy(aiPreferredLanguage = lang) }
+                  },
+                  onToggleHistory = { enabled ->
+                    viewModel.updateSettings { it.copy(voiceHistoryEnabled = enabled) }
+                  },
+                  onClearHistory = viewModel::clearAssistantHistory,
+                  onToggleTts = { enabled ->
+                    viewModel.updateSettings { it.copy(voiceTtsFeedbackEnabled = enabled) }
                   },
                   onOpenAiSettings = {
                     navController.navigate(SonicRoutes.AI_SETTINGS) { launchSingleTop = true }
@@ -736,6 +852,17 @@ fun SonicDialerApp(
             }
           }
         }
+      }
+
+      // Floating Popup Dustbin overlay shown when dragging Dynamic Call Pill inside app
+      if (isDraggingInAppPill) {
+        PopupDustbinTarget(
+          isHovered = inAppPillDragY >= 190f,
+          themeConfig = activeTheme,
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 96.dp)
+        )
       }
     }
   }
@@ -801,14 +928,11 @@ private fun QuickHubChip(
   onClick: () -> Unit,
   tag: String
 ) {
-  val sonic = LocalSonicColors.current
-  Surface(
-    shape = RoundedCornerShape(50),
-    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-    modifier = Modifier
-      .border(1.dp, sonic.dividerSubtle, RoundedCornerShape(50))
-      .clickable(onClick = onClick)
-      .testTag(tag)
+  LiquidGlassSurface(
+    cornerRadius = 50.dp,
+    accentTint = accent,
+    onClick = onClick,
+    modifier = Modifier.testTag(tag)
   ) {
     Row(
       modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),

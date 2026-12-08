@@ -617,7 +617,7 @@ class SonicDialerUnitTest {
 
   @Test
   fun themePresetsAndMigration_preserveSchemaIntegrity() {
-    assertEquals(7, com.example.sonicdialer.theme.SonicThemePresets.builtIns.size)
+    assertEquals(10, com.example.sonicdialer.theme.SonicThemePresets.builtIns.size)
     val sanitized = com.example.sonicdialer.theme.SonicThemeConfig.sanitize(
       com.example.sonicdialer.theme.SonicThemeConfig(
         id = " bad id! ",
@@ -628,8 +628,8 @@ class SonicDialerUnitTest {
     )
     assertEquals("bad_id_", sanitized.id)
     assertEquals("Custom Theme", sanitized.name)
-    assertEquals(32, sanitized.cornerRadiusDp)
-    assertEquals(0.55f, sanitized.dynamicIslandAlpha, 0.001f)
+    assertEquals(36, sanitized.cornerRadiusDp)
+    assertEquals(0.35f, sanitized.dynamicIslandAlpha, 0.001f)
     assertEquals(1, com.example.sonicdialer.data.local.SonicDatabase.MIGRATION_1_2.startVersion)
     assertEquals(2, com.example.sonicdialer.data.local.SonicDatabase.MIGRATION_1_2.endVersion)
   }
@@ -662,5 +662,151 @@ class SonicDialerUnitTest {
 
     val fenced = "```json\n{\"name\":\"Sunset\"}\n```"
     assertEquals("{\"name\":\"Sunset\"}", com.example.sonicdialer.ai.AiProviderAdapter.extractJsonObject(fenced))
+  }
+
+  @Test
+  fun contactNameMatcher_matchesEmojiDecoratedUnicodeAndFuzzyNamesWithoutAlteringContacts() {
+    val srikanthHeart = ContactItem(
+      id = 10L,
+      lookupKey = "k10",
+      displayName = "Srikanth❤️",
+      photoUri = null,
+      isStarred = true,
+      phoneNumbers = listOf(ContactPhoneEntry("+919876501111", "+919876501111", "Mobile"))
+    )
+    val ammaTamil = ContactItem(
+      id = 11L,
+      lookupKey = "k11",
+      displayName = "அம்மா 💙",
+      photoUri = null,
+      isStarred = true,
+      phoneNumbers = listOf(ContactPhoneEntry("+919876502222", "+919876502222", "Mobile"))
+    )
+    val contacts = listOf(srikanthHeart, ammaTamil)
+
+    assertEquals("srikanth", com.example.sonicdialer.ai.ContactNameMatcher.normalizeForMatching("Srikanth❤️✨"))
+
+    val callSrikanth = com.example.sonicdialer.ai.OfflineCommandParser.parse("Call Srikanth", contacts)
+    assertTrue(callSrikanth is com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate)
+    val sriCandidate = callSrikanth as com.example.sonicdialer.ai.ParsedAssistantIntent.PlaceCallCandidate
+    assertEquals("+919876501111", sriCandidate.resolvedNumber)
+    assertEquals("Srikanth❤️", sriCandidate.matchedContact?.displayName)
+
+    // Fuzzy 1-char typo tolerance ("Sriknth")
+    val fuzzyHits = com.example.sonicdialer.ai.ContactNameMatcher.matchContacts("Sriknth", contacts)
+    assertEquals(1, fuzzyHits.size)
+    assertEquals("Srikanth❤️", fuzzyHits.first().displayName)
+
+    // English/Tanglish kinship alias matches Tamil emoji contact
+    val momHits = com.example.sonicdialer.ai.ContactNameMatcher.matchContacts("Amma", contacts)
+    assertEquals(1, momHits.size)
+    assertEquals("அம்மா 💙", momHits.first().displayName)
+  }
+
+  @Test
+  fun offlineCommandParser_parsesRedialYesterdayAndRecordings() {
+    val emptyContacts = emptyList<ContactItem>()
+    assertTrue(
+      com.example.sonicdialer.ai.OfflineCommandParser.parse("call the last number", emptyContacts)
+        is com.example.sonicdialer.ai.ParsedAssistantIntent.CallLastNumber
+    )
+    assertTrue(
+      com.example.sonicdialer.ai.OfflineCommandParser.parse("Call back", emptyContacts)
+        is com.example.sonicdialer.ai.ParsedAssistantIntent.CallLastNumber
+    )
+    assertTrue(
+      com.example.sonicdialer.ai.OfflineCommandParser.parse("Yesterday's calls", emptyContacts)
+        is com.example.sonicdialer.ai.ParsedAssistantIntent.ShowYesterdayCalls
+    )
+    val recNav = com.example.sonicdialer.ai.OfflineCommandParser.parse("Show recordings", emptyContacts)
+    assertTrue(recNav is com.example.sonicdialer.ai.ParsedAssistantIntent.NavigateScreen)
+    assertEquals("shield", (recNav as com.example.sonicdialer.ai.ParsedAssistantIntent.NavigateScreen).route)
+  }
+
+  @Test
+  fun liquidGlassMathAndDustbinHitbox_computeAccurateMorphPinchAndGrid() {
+    assertEquals(0f, com.example.sonicdialer.ui.components.LiquidDropletMath.morphProgress(25f, 200f), 0.001f)
+    assertEquals(0.5f, com.example.sonicdialer.ui.components.LiquidDropletMath.morphProgress(-100f, 200f), 0.001f)
+    assertEquals(1.0f, com.example.sonicdialer.ui.components.LiquidDropletMath.morphProgress(-450f, 200f), 0.001f)
+    assertTrue(com.example.sonicdialer.ui.components.LiquidDropletMath.topWidthRatio(1f) < 1f)
+    assertTrue(com.example.sonicdialer.ui.components.LiquidDropletMath.shouldCollapseOnRelease(0.5f, 0f))
+    assertFalse(com.example.sonicdialer.ui.components.LiquidDropletMath.shouldCollapseOnRelease(0.2f, 0f))
+
+    assertTrue(com.example.sonicdialer.ui.components.PinchGestureMath.isPinchInTriggered(0.68f, 2, true))
+    assertFalse(com.example.sonicdialer.ui.components.PinchGestureMath.isPinchInTriggered(0.68f, 1, true))
+    assertFalse(com.example.sonicdialer.ui.components.PinchGestureMath.isPinchInTriggered(0.68f, 2, false))
+
+    assertEquals(16f, com.example.sonicdialer.ui.components.PositionGridMath.snapDp(19f, true, 8f), 0.001f)
+    assertEquals(19f, com.example.sonicdialer.ui.components.PositionGridMath.snapDp(19f, false, 8f), 0.001f)
+
+    assertTrue(
+      com.example.sonicdialer.telecom.DustbinHitboxMath.isOverDustbin(
+        pillCenterX = 540f,
+        pillCenterY = 2050f,
+        screenWidthPx = 1080,
+        screenHeightPx = 2400
+      )
+    )
+    assertFalse(
+      com.example.sonicdialer.telecom.DustbinHitboxMath.isOverDustbin(
+        pillCenterX = 200f,
+        pillCenterY = 300f,
+        screenWidthPx = 1080,
+        screenHeightPx = 2400
+      )
+    )
+  }
+
+  @Test
+  fun visionCapabilityResolver_detectsTextOnlyVsVisionModels() {
+    assertTrue(
+      com.example.sonicdialer.ai.VisionCapabilityResolver.check(
+        com.example.sonicdialer.data.model.AiProviderOption.GEMINI,
+        "gemini-2.0-flash"
+      ).supported
+    )
+    assertFalse(
+      com.example.sonicdialer.ai.VisionCapabilityResolver.check(
+        com.example.sonicdialer.data.model.AiProviderOption.OPENROUTER,
+        "deepseek/deepseek-chat"
+      ).supported
+    )
+    assertFalse(
+      com.example.sonicdialer.ai.VisionCapabilityResolver.check(
+        com.example.sonicdialer.data.model.AiProviderOption.OPENAI_COMPATIBLE,
+        "qwen-2.5-72b"
+      ).supported
+    )
+    assertTrue(
+      com.example.sonicdialer.ai.VisionCapabilityResolver.check(
+        com.example.sonicdialer.data.model.AiProviderOption.OPENROUTER,
+        "openai/gpt-4o-mini"
+      ).supported
+    )
+  }
+
+  @Test
+  fun themeResolveForScreen_inheritsGlobalThenAppliesSpecificOverrides() {
+    val base = com.example.sonicdialer.theme.SonicThemePresets.LIQUID_GLASS.copy(
+      screenOverrides = mapOf(
+        com.example.sonicdialer.theme.ThemeTargetScreen.GLOBAL to com.example.sonicdialer.theme.ScreenThemeOverride(
+          accentColorArgb = 0xFF112233L,
+          glassOpacity = 0.65f
+        ),
+        com.example.sonicdialer.theme.ThemeTargetScreen.INCOMING_CALL to com.example.sonicdialer.theme.ScreenThemeOverride(
+          accentColorArgb = 0xFF445566L,
+          buttons = mapOf(
+            "answer_btn" to com.example.sonicdialer.theme.ButtonStyleConfig(id = "answer_btn", labelText = "Pick Up")
+          )
+        )
+      )
+    )
+    val dialResolved = base.resolveForScreen(com.example.sonicdialer.theme.ThemeTargetScreen.DIAL_PAD)
+    assertEquals(0xFF112233L, dialResolved.accentColorArgb)
+    assertEquals(0.65f, dialResolved.glassOpacity, 0.001f)
+
+    val incomingResolved = base.resolveForScreen(com.example.sonicdialer.theme.ThemeTargetScreen.INCOMING_CALL)
+    assertEquals(0xFF445566L, incomingResolved.accentColorArgb)
+    assertEquals("Pick Up", incomingResolved.buttons["answer_btn"]?.labelText)
   }
 }

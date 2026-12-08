@@ -46,9 +46,14 @@ import com.example.sonicdialer.telecom.PlayerSnapshot
 import com.example.sonicdialer.telecom.RecordingCapabilityReport
 import com.example.sonicdialer.telecom.RecordingPlayerController
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.theme.ButtonStyleConfig
+import com.example.sonicdialer.theme.ImageTransformConfig
 import com.example.sonicdialer.theme.LocalImagePaletteExtractor
 import com.example.sonicdialer.theme.RemoteThemeCatalogueItem
+import com.example.sonicdialer.theme.ScreenThemeOverride
 import com.example.sonicdialer.theme.SonicThemeConfig
+import com.example.sonicdialer.theme.ThemeAssetStorage
+import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.screens.AssistantChatMessage
 import com.example.sonicdialer.ui.screens.PendingAssistantCallConfirmation
 import com.example.sonicdialer.util.PhoneNumberUtils
@@ -66,6 +71,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -176,6 +182,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   val activeTheme: StateFlow<SonicThemeConfig> = container.themeManager.activeTheme
   val previousTheme: StateFlow<SonicThemeConfig?> = container.themeManager.previousTheme
   val savedThemes: StateFlow<List<SonicThemeConfig>> = container.themeManager.savedThemes
+  val canUndoTheme: StateFlow<Boolean> = container.themeManager.canUndo
+  val canRedoTheme: StateFlow<Boolean> = container.themeManager.canRedo
+
+  private val _editorTargetScreen = MutableStateFlow(ThemeTargetScreen.INCOMING_CALL)
+  val editorTargetScreen: StateFlow<ThemeTargetScreen> = _editorTargetScreen.asStateFlow()
+
+  private val _editorTargetButtonId = MutableStateFlow<String?>(null)
+  val editorTargetButtonId: StateFlow<String?> = _editorTargetButtonId.asStateFlow()
 
   private val _remoteThemes = MutableStateFlow<List<RemoteThemeCatalogueItem>>(
     container.remoteThemeRepository.loadCachedCatalogue()
@@ -393,6 +407,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun endActiveCall() = container.callManager.disconnectPrimary()
 
   fun setIslandExpanded(expanded: Boolean) = container.callManager.setIslandExpanded(expanded)
+
+  fun dismissDynamicIslandVisually() = container.callManager.dismissDynamicIslandVisually()
+
+  fun restoreDynamicIsland() = container.callManager.restoreDynamicIsland()
 
   fun setPhysicalButtonTestActive(active: Boolean) {
     _isPhysicalButtonTestActive.value = active
@@ -732,9 +750,21 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  // --- Theme Studio, Photo-to-Theme & Remote Catalogue ---
+  // --- Theme Studio v2, Photo-to-Theme & Remote Catalogue ---
 
   fun applyTheme(theme: SonicThemeConfig) = container.themeManager.applyTheme(theme)
+
+  fun undoThemeChange() {
+    if (!container.themeManager.undoThemeChange()) {
+      _callFeedbackMessage.value = "Nothing to undo."
+    }
+  }
+
+  fun redoThemeChange() {
+    if (!container.themeManager.redoThemeChange()) {
+      _callFeedbackMessage.value = "Nothing to redo."
+    }
+  }
 
   fun rollbackTheme() {
     if (!container.themeManager.rollbackPreviousTheme()) {
@@ -749,9 +779,84 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     _callFeedbackMessage.value = "Saved theme \"${saved.name}\""
   }
 
+  fun duplicateTheme(theme: SonicThemeConfig) {
+    val copy = container.themeManager.duplicateTheme(theme)
+    _callFeedbackMessage.value = "Duplicated as \"${copy.name}\""
+  }
+
+  fun renameSavedTheme(themeId: String, newName: String) {
+    if (container.themeManager.renameSavedTheme(themeId, newName)) {
+      _callFeedbackMessage.value = "Renamed theme to \"$newName\""
+    }
+  }
+
   fun deleteSavedTheme(themeId: String) = container.themeManager.deleteSavedTheme(themeId)
 
   fun importThemeJson(json: String): Result<SonicThemeConfig> = container.themeManager.importThemeJson(json)
+
+  fun openThemeEditorFor(
+    screen: ThemeTargetScreen,
+    buttonId: String? = null,
+    route: String = "visual_editor"
+  ) {
+    _editorTargetScreen.value = screen
+    _editorTargetButtonId.value = buttonId
+    navigateToRoute(route)
+  }
+
+  fun updateScreenOverride(
+    screen: ThemeTargetScreen,
+    transform: (ScreenThemeOverride) -> ScreenThemeOverride
+  ) = container.themeManager.updateScreenOverride(screen, transform)
+
+  fun resetScreenOverride(screen: ThemeTargetScreen) = container.themeManager.resetScreenOverride(screen)
+
+  fun updateButtonConfig(
+    screen: ThemeTargetScreen,
+    buttonId: String,
+    transform: (ButtonStyleConfig) -> ButtonStyleConfig
+  ) = container.themeManager.updateButtonConfig(screen, buttonId, transform)
+
+  fun applyScreenOverrideGlobally(screen: ThemeTargetScreen) {
+    container.themeManager.applyScreenOverrideGlobally(screen)
+    _callFeedbackMessage.value = "Applied ${screen.label} style globally."
+  }
+
+  fun importThemeBackgroundPhoto(uri: Uri, targetScreen: ThemeTargetScreen) {
+    viewModelScope.launch {
+      val res = ThemeAssetStorage.importPickedImage(app, uri, prefix = targetScreen.name.lowercase())
+      res.onSuccess { path ->
+        if (targetScreen == ThemeTargetScreen.GLOBAL) {
+          val cur = activeTheme.value
+          val existingImg = cur.globalBgImage ?: ImageTransformConfig()
+          applyTheme(cur.copy(isBuiltIn = false, globalBgImage = existingImg.copy(imagePath = path)))
+        } else {
+          updateScreenOverride(targetScreen) { ov ->
+            val existingImg = ov.bgImage ?: ImageTransformConfig()
+            ov.copy(bgImage = existingImg.copy(imagePath = path))
+          }
+        }
+        _photoThemeStatus.value = "Applied custom background photo to ${targetScreen.label}."
+      }.onFailure { err ->
+        _callFeedbackMessage.value = "Failed to import photo: ${err.message ?: "unknown error"}"
+      }
+    }
+  }
+
+  fun importButtonPhoto(uri: Uri, targetScreen: ThemeTargetScreen, buttonId: String) {
+    viewModelScope.launch {
+      val res = ThemeAssetStorage.importPickedImage(app, uri, prefix = "btn_$buttonId")
+      res.onSuccess { path ->
+        updateButtonConfig(targetScreen, buttonId) { btn ->
+          val existingImg = btn.bgImage ?: ImageTransformConfig(overlayAlpha = 0.22f)
+          btn.copy(bgImage = existingImg.copy(imagePath = path))
+        }
+        _callFeedbackMessage.value = "Updated button photo."
+      }.onFailure { err ->
+        _callFeedbackMessage.value = "Failed to import button photo: ${err.message ?: "unknown error"}"
+      }
+    }
+  }
 
   fun extractOfflinePhotoTheme(uri: Uri, preferDark: Boolean) {
     if (_isPhotoThemeGenerating.value) return
@@ -903,6 +1008,49 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             )
           }
         }
+      }
+      is ParsedAssistantIntent.CallLastNumber -> {
+        val lastCall = _callLog.value.firstOrNull { it.number.isNotBlank() }
+        if (lastCall == null) {
+          appendAssistantMsg(
+            isUser = false,
+            text = "No recent call number available to redial.",
+            modeBadge = "Offline NLU • Redial"
+          )
+        } else {
+          _pendingCallConfirmation.value = PendingAssistantCallConfirmation(
+            number = lastCall.number,
+            displayName = lastCall.cachedName
+          )
+          val label = lastCall.cachedName?.takeIf { it.isNotBlank() }?.let { "$it (${lastCall.number})" } ?: lastCall.number
+          appendAssistantMsg(
+            isUser = false,
+            text = "Ready to call back $label. Confirm below to dial.",
+            modeBadge = "Offline NLU • Confirmation Required"
+          )
+        }
+      }
+      is ParsedAssistantIntent.ShowYesterdayCalls -> {
+        val cal = Calendar.getInstance().apply {
+          set(Calendar.HOUR_OF_DAY, 0)
+          set(Calendar.MINUTE, 0)
+          set(Calendar.SECOND, 0)
+          set(Calendar.MILLISECOND, 0)
+        }
+        val todayStart = cal.timeInMillis
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterdayStart = cal.timeInMillis
+        val yesterdayCalls = _callLog.value.filter {
+          it.dateMillis in yesterdayStart until todayStart
+        }.take(6)
+        val reply = if (yesterdayCalls.isEmpty()) {
+          "No calls found from yesterday."
+        } else {
+          "Yesterday's calls (${yesterdayCalls.size}):\n" + yesterdayCalls.joinToString("\n") { c ->
+            "• ${c.cachedName?.takeIf { it.isNotBlank() } ?: c.number} (${PhoneNumberUtils.formatDuration(c.durationSeconds)})"
+          }
+        }
+        appendAssistantMsg(isUser = false, text = reply, modeBadge = "Offline NLU • Yesterday")
       }
       is ParsedAssistantIntent.ShowMissedCalls -> {
         val missed = _callLog.value.filter { it.callType == CallLog.Calls.MISSED_TYPE }.take(5)
@@ -1061,9 +1209,25 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun clearAssistantHistory() {
+    _assistantMessages.value = listOf(
+      AssistantChatMessage(
+        id = System.currentTimeMillis(),
+        isUser = false,
+        text = "Command history cleared. Ready for English, தமிழ், or Tanglish voice/text commands.",
+        modeBadge = "Hybrid AI Ready"
+      )
+    )
+  }
+
   private fun appendAssistantMsg(isUser: Boolean, text: String, modeBadge: String = "") {
     val nextId = (System.currentTimeMillis() shl 4) + (_assistantMessages.value.size % 16)
-    _assistantMessages.value = (_assistantMessages.value + AssistantChatMessage(nextId, isUser, text, modeBadge)).takeLast(40)
+    val entry = AssistantChatMessage(nextId, isUser, text, modeBadge)
+    _assistantMessages.value = if (settings.value.voiceHistoryEnabled) {
+      (_assistantMessages.value + entry).takeLast(40)
+    } else {
+      (_assistantMessages.value.takeLast(1) + entry).takeLast(2)
+    }
   }
 
   // --- Call Notes, Summaries & Automation Rules ---

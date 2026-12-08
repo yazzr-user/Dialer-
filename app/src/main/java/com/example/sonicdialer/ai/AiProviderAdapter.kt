@@ -27,6 +27,53 @@ data class AiCallResult(
   val estimatedTokens: Int = 0
 )
 
+data class VisionSupportStatus(
+  val supported: Boolean,
+  val reason: String
+)
+
+object VisionCapabilityResolver {
+  private val TEXT_ONLY_PREFIXES = listOf(
+    "deepseek", "llama-3.1", "llama-3.3", "llama3", "mistral-7b", "mixtral",
+    "gemma", "phi-3", "phi-4", "gpt-3.5", "claude-2", "o1-mini", "o3-mini", "o3-low"
+  )
+  private val VISION_KEYWORDS = listOf(
+    "gemini", "4o", "gpt-4-turbo", "gpt-4.1", "gpt-4.5", "vision", "-vl", "vl-",
+    "claude-3", "claude-4", "sonnet", "opus", "haiku", "pixtral", "llava", "llama-4"
+  )
+
+  fun check(provider: AiProviderOption, model: String): VisionSupportStatus {
+    val cleanModel = model.trim().ifBlank { provider.defaultModel }.lowercase()
+    if (provider == AiProviderOption.GEMINI) {
+      return if (cleanModel.startsWith("gemini")) {
+        VisionSupportStatus(true, "Gemini multimodal vision supported ($cleanModel).")
+      } else {
+        VisionSupportStatus(false, "Model '$cleanModel' does not support Gemini image input. Use offline palette extraction or switch to a Gemini vision model.")
+      }
+    }
+
+    val isQwenTextOnly = cleanModel.contains("qwen") &&
+      !cleanModel.contains("vl") &&
+      !cleanModel.contains("vision")
+    val isKnownTextOnly = isQwenTextOnly || TEXT_ONLY_PREFIXES.any { cleanModel.contains(it) }
+    if (isKnownTextOnly && !cleanModel.contains("vision") && !cleanModel.contains("-vl")) {
+      return VisionSupportStatus(
+        false,
+        "Selected model '$cleanModel' does not support image/vision input. Using offline palette extraction instead."
+      )
+    }
+
+    if (VISION_KEYWORDS.any { cleanModel.contains(it) }) {
+      return VisionSupportStatus(true, "Vision input supported ($cleanModel).")
+    }
+
+    return VisionSupportStatus(
+      false,
+      "Model '$cleanModel' may be text-only and does not advertise vision support. Select a vision model (e.g. gemini-2.0-flash, gpt-4o-mini, claude-3.5-sonnet) or use Offline Local Palette."
+    )
+  }
+}
+
 class AiProviderAdapter(private val credentialStore: SecureCredentialStore) {
 
   suspend fun testConnection(settings: SonicSettings): AiCallResult {
@@ -61,6 +108,11 @@ class AiProviderAdapter(private val credentialStore: SecureCredentialStore) {
     base64Jpeg: String,
     preferDark: Boolean
   ): Result<SonicThemeConfig> {
+    val activeModel = settings.aiModel.ifBlank { settings.aiProvider.defaultModel }
+    val visionStatus = VisionCapabilityResolver.check(settings.aiProvider, activeModel)
+    if (!visionStatus.supported) {
+      return Result.failure(IllegalStateException(visionStatus.reason))
+    }
     val prompt = buildString {
       append("Analyze the image colors and output ONLY valid JSON matching SonicThemeConfig v1: ")
       append("{\"schemaVersion\":1,\"id\":\"ai_photo_theme\",\"name\":\"Photo Studio\",\"isDark\":$preferDark,")

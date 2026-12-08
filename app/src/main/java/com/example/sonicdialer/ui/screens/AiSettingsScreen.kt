@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.sonicdialer.ai.AiCallResult
+import com.example.sonicdialer.ai.VisionCapabilityResolver
 import com.example.sonicdialer.data.model.AiLanguageOption
 import com.example.sonicdialer.data.model.AiProviderOption
 import com.example.sonicdialer.data.model.SonicSettings
@@ -199,9 +200,31 @@ fun AiSettingsScreen(
             onUpdateSettings { s -> s.copy(aiModel = it.trim()) }
           },
           label = { Text("Model Identifier") },
+          supportingText = { Text("Default: ${settings.aiProvider.defaultModel}") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth()
         )
+        val visionCheck = remember(settings.aiProvider, modelDraft) {
+          VisionCapabilityResolver.check(settings.aiProvider, modelDraft)
+        }
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = if (visionCheck.supported) sonic.callGreen.copy(alpha = 0.12f) else sonic.warningAmber.copy(alpha = 0.14f),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_vision_status_chip")
+        ) {
+          Text(
+            text = if (visionCheck.supported) {
+              "Photo Vision Ready: ${visionCheck.reason}"
+            } else {
+              "Text-Only / Non-Vision Model: ${visionCheck.reason}"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (visionCheck.supported) sonic.callGreen else sonic.warningAmber,
+            modifier = Modifier.padding(10.dp)
+          )
+        }
       }
     }
 
