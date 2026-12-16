@@ -17,6 +17,7 @@ import com.example.sonicdialer.data.repository.SpamBlockRepository
 import com.example.sonicdialer.telecom.CallNotificationHelper
 import com.example.sonicdialer.telecom.CallRecordingManager
 import com.example.sonicdialer.telecom.SonicCallManager
+import com.example.sonicdialer.theme.AnimationStoreManager
 import com.example.sonicdialer.theme.RemoteThemeRepository
 import com.example.sonicdialer.theme.ThemeManager
 
@@ -45,6 +46,12 @@ class SonicDialerApplication : Application(), ImageLoaderFactory {
       .crossfade(false)
       .build()
   }
+
+  fun clearImageMemoryCache() {
+    runCatching {
+      coil.Coil.imageLoader(this).memoryCache?.clear()
+    }
+  }
 }
 
 class AppContainer(val application: Application) {
@@ -52,6 +59,7 @@ class AppContainer(val application: Application) {
   val preferencesRepository: SonicPreferencesRepository by lazy { SonicPreferencesRepository(application) }
   val themeManager: ThemeManager by lazy { ThemeManager(application) }
   val remoteThemeRepository: RemoteThemeRepository by lazy { RemoteThemeRepository(application) }
+  val animationStoreManager: AnimationStoreManager by lazy { AnimationStoreManager(application) }
   val secureCredentialStore: SecureCredentialStore by lazy { SecureCredentialStore(application) }
   val aiProviderAdapter: AiProviderAdapter by lazy { AiProviderAdapter(secureCredentialStore) }
   val contactsRepository: ContactsRepository by lazy { ContactsRepository(application) }

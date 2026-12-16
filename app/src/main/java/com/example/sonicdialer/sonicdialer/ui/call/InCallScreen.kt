@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -90,6 +91,10 @@ import com.example.sonicdialer.telecom.CallEntryUi
 import com.example.sonicdialer.telecom.CallSessionState
 import com.example.sonicdialer.telecom.RecordingState
 import com.example.sonicdialer.theme.ButtonStyleConfig
+import com.example.sonicdialer.theme.CallScreenLayoutConfig
+import com.example.sonicdialer.theme.CallScreenSlot
+import com.example.sonicdialer.theme.CallWindowStyle
+import com.example.sonicdialer.theme.CallWindowVerticalPos
 import com.example.sonicdialer.theme.ResolvedScreenTheme
 import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.components.CallerIdBadge
@@ -99,6 +104,7 @@ import com.example.sonicdialer.ui.components.LiquidDropletShape
 import com.example.sonicdialer.ui.components.LiquidGlassSurface
 import com.example.sonicdialer.ui.components.PinchGestureMath
 import com.example.sonicdialer.ui.components.PopupDustbinTarget
+import com.example.sonicdialer.ui.components.StyledCallActionButton
 import com.example.sonicdialer.ui.components.ThemeBackgroundImageLayer
 import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
@@ -144,14 +150,21 @@ fun InCallScreen(
   val isDialingOrConnecting = primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
 
-  val targetScreen = when {
-    isRinging -> ThemeTargetScreen.INCOMING_CALL
-    isDialingOrConnecting -> ThemeTargetScreen.OUTGOING_CALL
-    else -> ThemeTargetScreen.ACTIVE_CALL
+  val callSlot = when {
+    isRinging && forceFullScreen -> CallScreenSlot.INCOMING_LOCKED
+    isRinging -> CallScreenSlot.INCOMING_UNLOCKED
+    isDialingOrConnecting -> CallScreenSlot.OUTGOING_CALL
+    else -> CallScreenSlot.ACTIVE_CALL
+  }
+  val targetScreen = callSlot.targetScreen
+  val callLayout = remember(themeCfg, callSlot) {
+    themeCfg.resolveCallLayout(callSlot)
   }
   val resolvedCallTheme = remember(themeCfg, targetScreen) {
     themeCfg.resolveForScreen(targetScreen)
   }
+  val reduceMotion = settings.perfReduceMotion ||
+    (settings.gameModeEnabled && settings.gameModePauseHeavyAnimations)
 
   var isExpanded by remember(
     isRinging,
@@ -160,13 +173,15 @@ fun InCallScreen(
     session.uiModeOverride,
     settings.callDisplayMode,
     settings.incomingCallLayout,
-    settings.ongoingCallLayout
+    settings.ongoingCallLayout,
+    callLayout.windowStyle
   ) {
     mutableStateOf(
       when {
         forceFullScreen || isSelectAccount -> true
         session.uiModeOverride == CallDisplayMode.FULL_SCREEN -> true
         session.uiModeOverride == CallDisplayMode.DYNAMIC_ISLAND -> false
+        callLayout.windowStyle == CallWindowStyle.COMPACT_PILL -> false
         settings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND -> false
         isRinging -> settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN
         isDialingOrConnecting -> true
@@ -234,18 +249,12 @@ fun InCallScreen(
     Modifier
   }
 
-  val backgroundModifier = if (!isExpanded || isPinchMinimized) {
-    Modifier
-      .fillMaxSize()
-      .then(
-        if (settings.preventBackgroundDismiss && !isPinchMinimized) {
-          Modifier.clickable(
-            indication = null,
-            interactionSource = remember { MutableInteractionSource() },
-            onClick = {}
-          )
-        } else Modifier
-      )
+  val isDetachedWindow = isExpanded && !isPinchMinimized && !forceFullScreen &&
+    (callLayout.windowStyle == CallWindowStyle.FLOATING_WINDOW || callLayout.windowStyle == CallWindowStyle.NOTIFICATION_STYLE)
+
+  val showTapSwallowBackdrop = (!isExpanded || isDetachedWindow) && !isPinchMinimized && settings.preventBackgroundDismiss
+  val backgroundModifier = if (!isExpanded || isPinchMinimized || isDetachedWindow) {
+    Modifier.fillMaxSize()
   } else {
     val bgBrush = when {
       themeCfg.gradientEnabled -> Brush.verticalGradient(
@@ -268,6 +277,17 @@ fun InCallScreen(
   var isOverDustbin by remember { mutableStateOf(false) }
 
   Box(modifier = modifier.fillMaxSize().then(pinchModifier)) {
+    if (showTapSwallowBackdrop) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .clickable(
+            indication = null,
+            interactionSource = remember { MutableInteractionSource() },
+            onClick = {}
+          )
+      )
+    }
     Box(
       modifier = Modifier
         .then(backgroundModifier)
@@ -295,7 +315,7 @@ fun InCallScreen(
           } else Modifier
         )
     ) {
-      if (isExpanded && !isPinchMinimized) {
+      if (isExpanded && !isPinchMinimized && !isDetachedWindow) {
         ThemeBackgroundImageLayer(
           transform = resolvedCallTheme.bgImage,
           lowRamMode = settings.lowRamMode
@@ -306,7 +326,7 @@ fun InCallScreen(
         modifier = Modifier
           .fillMaxSize()
           .safeDrawingPadding()
-          .padding(horizontal = 14.dp, vertical = 10.dp)
+          .padding(horizontal = if (isDetachedWindow) callLayout.marginDp.dp else 14.dp, vertical = 10.dp)
       ) {
         when {
           isPinchMinimized -> {
@@ -340,6 +360,8 @@ fun InCallScreen(
               recordingState = recordingState,
               settings = settings,
               resolvedTheme = resolvedCallTheme,
+              callLayout = callLayout,
+              reduceMotion = reduceMotion,
               onAnswer = onAnswer,
               onDecline = { onDecline(null) },
               onOpenSmsReply = { showQuickSmsDialog = true },
@@ -355,7 +377,15 @@ fun InCallScreen(
               },
               onReturnToGame = onReturnToGame,
               modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(
+                  when (callLayout.verticalPos) {
+                    CallWindowVerticalPos.CENTER -> Alignment.Center
+                    CallWindowVerticalPos.BOTTOM -> Alignment.BottomCenter
+                    else -> Alignment.TopCenter
+                  }
+                )
+                .offset { IntOffset(callLayout.offsetXDp.dp.roundToPx(), callLayout.offsetYDp.dp.roundToPx()) }
+                .fillMaxWidth(callLayout.widthFraction.coerceIn(0.75f, 1.0f))
                 .widthIn(max = 520.dp)
             )
           }
@@ -386,49 +416,80 @@ fun InCallScreen(
               }
             } else Modifier
 
-            FullScreenCallLayout(
-              primary = primary,
-              secondary = session.secondaryCall,
-              session = session,
-              recordingState = recordingState,
-              settings = settings,
-              resolvedTheme = resolvedCallTheme,
-              availableSims = availableSims,
-              forceFullScreen = forceFullScreen,
-              showDtmf = showDtmf,
-              dragUpHintVisible = isRinging && !forceFullScreen,
-              dragUpModifier = dragToMinimizeMod,
-              onToggleDtmf = {
-                val next = !showDtmf
-                showDtmf = next
-                onToggleDialpad?.invoke(next)
-              },
-              onCollapseToCompact = {
-                isExpanded = false
-                onUiExpandedChanged?.invoke(false)
-              },
-              onPinchMinimize = if (settings.twoFingerPinchMinimizeEnabled && !forceFullScreen && !isSelectAccount) {
-                { onSetPinchMinimized?.invoke(true) }
-              } else null,
-              onReturnToGame = onReturnToGame,
-              onAnswer = onAnswer,
-              onDecline = { onDecline(null) },
-              onOpenSmsReply = { showQuickSmsDialog = true },
-              onSilence = onSilence,
-              onEndCall = onEndCall,
-              onSelectPhoneAccount = onSelectPhoneAccount,
-              onToggleMute = onToggleMute,
-              onToggleSpeaker = onToggleSpeaker,
-              onSelectBluetooth = onSelectBluetooth,
-              onToggleHold = onToggleHold,
-              onSwapCalls = onSwapCalls,
-              onMergeCalls = onMergeCalls,
-              onAddCall = onAddCall,
-              onToggleRecord = onToggleRecord,
-              onTogglePauseResumeRecord = onTogglePauseResumeRecord,
-              onPlayDtmf = onPlayDtmf,
-              onStopDtmf = onStopDtmf
-            )
+            val layoutHostMod = if (isDetachedWindow) {
+              val align = when (callLayout.verticalPos) {
+                CallWindowVerticalPos.TOP -> Alignment.TopCenter
+                CallWindowVerticalPos.BOTTOM -> Alignment.BottomCenter
+                else -> Alignment.Center
+              }
+              val heightMod = if (callLayout.heightDp > 0) {
+                Modifier.heightIn(max = callLayout.heightDp.dp)
+              } else Modifier
+              Modifier
+                .align(align)
+                .offset { IntOffset(callLayout.offsetXDp.dp.roundToPx(), callLayout.offsetYDp.dp.roundToPx()) }
+                .fillMaxWidth(callLayout.widthFraction.coerceIn(0.72f, 1.0f))
+                .then(heightMod)
+                .clip(RoundedCornerShape(callLayout.cornerRadiusDp.dp))
+                .background(Color(resolvedCallTheme.surfaceColorArgb).copy(alpha = callLayout.bgAlpha))
+                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(callLayout.cornerRadiusDp.dp))
+            } else {
+              Modifier.fillMaxSize()
+            }
+
+            Box(modifier = layoutHostMod) {
+              if (isDetachedWindow) {
+                ThemeBackgroundImageLayer(
+                  transform = resolvedCallTheme.bgImage,
+                  lowRamMode = settings.lowRamMode
+                )
+              }
+              FullScreenCallLayout(
+                primary = primary,
+                secondary = session.secondaryCall,
+                session = session,
+                recordingState = recordingState,
+                settings = settings,
+                resolvedTheme = resolvedCallTheme,
+                callLayout = callLayout,
+                reduceMotion = reduceMotion,
+                availableSims = availableSims,
+                forceFullScreen = forceFullScreen,
+                showDtmf = showDtmf,
+                dragUpHintVisible = isRinging && !forceFullScreen,
+                dragUpModifier = dragToMinimizeMod,
+                onToggleDtmf = {
+                  val next = !showDtmf
+                  showDtmf = next
+                  onToggleDialpad?.invoke(next)
+                },
+                onCollapseToCompact = {
+                  isExpanded = false
+                  onUiExpandedChanged?.invoke(false)
+                },
+                onPinchMinimize = if (settings.twoFingerPinchMinimizeEnabled && !forceFullScreen && !isSelectAccount) {
+                  { onSetPinchMinimized?.invoke(true) }
+                } else null,
+                onReturnToGame = onReturnToGame,
+                onAnswer = onAnswer,
+                onDecline = { onDecline(null) },
+                onOpenSmsReply = { showQuickSmsDialog = true },
+                onSilence = onSilence,
+                onEndCall = onEndCall,
+                onSelectPhoneAccount = onSelectPhoneAccount,
+                onToggleMute = onToggleMute,
+                onToggleSpeaker = onToggleSpeaker,
+                onSelectBluetooth = onSelectBluetooth,
+                onToggleHold = onToggleHold,
+                onSwapCalls = onSwapCalls,
+                onMergeCalls = onMergeCalls,
+                onAddCall = onAddCall,
+                onToggleRecord = onToggleRecord,
+                onTogglePauseResumeRecord = onTogglePauseResumeRecord,
+                onPlayDtmf = onPlayDtmf,
+                onStopDtmf = onStopDtmf
+              )
+            }
           }
         }
       }
@@ -648,6 +709,8 @@ private fun CompactGameCallCard(
   recordingState: RecordingState,
   settings: SonicSettings,
   resolvedTheme: ResolvedScreenTheme,
+  callLayout: CallScreenLayoutConfig,
+  reduceMotion: Boolean,
   onAnswer: () -> Unit,
   onDecline: () -> Unit,
   onOpenSmsReply: () -> Unit,
@@ -664,16 +727,18 @@ private fun CompactGameCallCard(
   val sonic = LocalSonicColors.current
   val themeCfg = sonic.themeConfig
   val isRinging = primary.state == Call.STATE_RINGING
-  val cardCorner = themeCfg.dynamicIslandCornerRadiusDp.coerceIn(14, 34).dp
+  val cardCorner = callLayout.cornerRadiusDp.coerceIn(14, 34).dp
 
-  val answerColor = resolvedTheme.buttons["answer_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
-  val declineColor = resolvedTheme.buttons["decline_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
+  val answerBtnCfg = resolvedTheme.buttons["answer_btn"]
+  val declineBtnCfg = resolvedTheme.buttons["decline_btn"]
+  val answerColor = answerBtnCfg?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
+  val declineColor = declineBtnCfg?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
 
   LiquidGlassSurface(
     shape = RoundedCornerShape(cardCorner),
     baseColor = Color(themeCfg.dynamicIslandBgArgb),
     accentTint = Color(resolvedTheme.accentColorArgb),
-    glassOpacityOverride = themeCfg.dynamicIslandAlpha.coerceIn(0.55f, 0.96f),
+    glassOpacityOverride = callLayout.bgAlpha.coerceIn(0.45f, 0.98f),
     modifier = modifier
       .fillMaxWidth()
       .testTag("compact_game_call_card")
@@ -683,34 +748,51 @@ private fun CompactGameCallCard(
       verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        ContactAvatar(
-          name = primary.identity.displayName ?: primary.number,
-          photoUri = primary.identity.photoUri,
-          size = 48.dp
-        )
-        Spacer(Modifier.width(12.dp))
+        if (callLayout.showCallerPhoto) {
+          ContactAvatar(
+            name = primary.identity.displayName ?: primary.number,
+            photoUri = primary.identity.photoUri,
+            customPhoto = primary.identity.customPhoto,
+            showPhoto = settings.showContactPhotosInCalls,
+            size = 48.dp
+          )
+          Spacer(Modifier.width(12.dp))
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-            fontFamily = settings.contactFont.toFontFamily(),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          Text(
-            text = buildString {
-              append(callStateLabel(primary.state, session.activeDurationSeconds))
-              primary.simLabel?.let { append(" • $it") }
-              if (!primary.identity.displayName.isNullOrBlank()) append(" • ${primary.number}")
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFFB4BCC8),
-            fontFamily = settings.numberFont.toFontFamily(),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
+          if (callLayout.showCallerName) {
+            Text(
+              text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
+              style = MaterialTheme.typography.titleMedium,
+              color = callLayout.nameColorArgb?.let { Color(it) } ?: Color.White,
+              fontFamily = settings.contactFont.toFontFamily(),
+              fontWeight = if (callLayout.nameBold) FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+          if (callLayout.showCallStatus || callLayout.showCallerNumber) {
+            Text(
+              text = buildString {
+                if (callLayout.showCallStatus) append(callStateLabel(primary.state, session.activeDurationSeconds))
+                if (callLayout.showExtraInfo) primary.simLabel?.let {
+                  if (isNotEmpty()) append(" • ")
+                  append(it)
+                }
+                if (callLayout.showCallerNumber && !primary.identity.displayName.isNullOrBlank()) {
+                  if (isNotEmpty()) append(" • ")
+                  append(primary.number)
+                }
+              },
+              style = MaterialTheme.typography.labelSmall,
+              color = callLayout.numberColorArgb?.let { Color(it) } ?: Color(0xFFB4BCC8),
+              fontFamily = settings.numberFont.toFontFamily(),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+          if (callLayout.showExtraInfo) {
+            CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
+          }
         }
         IconButton(onClick = onExpand, modifier = Modifier.testTag("expand_call_controls_btn")) {
           Icon(Icons.Default.ExpandMore, contentDescription = "Expand call controls", tint = Color.White)
@@ -742,7 +824,14 @@ private fun CompactGameCallCard(
           callColor = answerColor,
           declineColor = declineColor,
           onAnswer = onAnswer,
-          onDecline = onDecline
+          onDecline = onDecline,
+          answerConfig = answerBtnCfg,
+          declineConfig = declineBtnCfg,
+          showAcceptButton = callLayout.showAcceptButton,
+          showDeclineButton = callLayout.showDeclineButton,
+          rowSpacingDp = callLayout.buttonRowSpacingDp,
+          lowRamMode = settings.lowRamMode,
+          reduceMotion = reduceMotion
         )
       } else {
         Row(
@@ -810,6 +899,8 @@ private fun FullScreenCallLayout(
   recordingState: RecordingState,
   settings: SonicSettings,
   resolvedTheme: ResolvedScreenTheme,
+  callLayout: CallScreenLayoutConfig,
+  reduceMotion: Boolean,
   availableSims: List<SimAccountInfo>,
   forceFullScreen: Boolean,
   showDtmf: Boolean,
@@ -842,11 +933,12 @@ private fun FullScreenCallLayout(
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
   val primaryTextColor = if (sonic.themeConfig.isDark) Color.White else MaterialTheme.colorScheme.onBackground
 
-  val answerColor = resolvedTheme.buttons["answer_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
-  val declineColor = resolvedTheme.buttons["decline_btn"]?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
+  val answerBtnCfg = resolvedTheme.buttons["answer_btn"]
+  val declineBtnCfg = resolvedTheme.buttons["decline_btn"]
+  val answerColor = answerBtnCfg?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
+  val declineColor = declineBtnCfg?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
   val endOverride = resolvedTheme.buttons["end_btn"]
   val endColor = endOverride?.bgColorArgb?.let { Color(it) } ?: sonic.declineRed
-  val endSize = (endOverride?.heightDp ?: 70).coerceIn(52, 92).dp
 
   Column(
     modifier = Modifier
@@ -866,18 +958,20 @@ private fun FullScreenCallLayout(
       } else {
         Spacer(Modifier.size(48.dp))
       }
-      primary.simLabel?.let { sim ->
-        LiquidGlassSurface(
-          cornerRadius = 50.dp,
-          baseColor = Color(0xFF1A1C20),
-          accentTint = Color(resolvedTheme.accentColorArgb)
-        ) {
-          Text(
-            text = sim,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-          )
+      if (callLayout.showExtraInfo) {
+        primary.simLabel?.let { sim ->
+          LiquidGlassSurface(
+            cornerRadius = 50.dp,
+            baseColor = Color(0xFF1A1C20),
+            accentTint = Color(resolvedTheme.accentColorArgb)
+          ) {
+            Text(
+              text = sim,
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+          }
         }
       }
       if (!isRinging) {
@@ -896,45 +990,58 @@ private fun FullScreenCallLayout(
         .then(dragUpModifier),
       horizontalAlignment = Alignment.CenterHorizontally
     ) {
-      Spacer(Modifier.height(14.dp))
+      if (callLayout.showCallerPhoto) {
+        Spacer(Modifier.height(14.dp))
+        ContactAvatar(
+          name = primary.identity.displayName ?: primary.number,
+          photoUri = primary.identity.photoUri,
+          customPhoto = primary.identity.customPhoto,
+          showPhoto = settings.showContactPhotosInCalls,
+          size = 96.dp
+        )
+      }
 
-      ContactAvatar(
-        name = primary.identity.displayName ?: primary.number,
-        photoUri = primary.identity.photoUri,
-        size = 96.dp
-      )
-
-      Spacer(Modifier.height(14.dp))
-
-      Text(
-        text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
-        style = MaterialTheme.typography.headlineMedium,
-        color = primaryTextColor,
-        fontFamily = settings.contactFont.toFontFamily()
-      )
-      if (!primary.identity.displayName.isNullOrBlank()) {
+      if (callLayout.showCallerName) {
+        Spacer(Modifier.height(14.dp))
+        Text(
+          text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
+          style = MaterialTheme.typography.headlineMedium,
+          fontSize = callLayout.nameSizeSp.sp,
+          fontWeight = if (callLayout.nameBold) FontWeight.Bold else FontWeight.Medium,
+          color = callLayout.nameColorArgb?.let { Color(it) } ?: primaryTextColor,
+          fontFamily = settings.contactFont.toFontFamily()
+        )
+      }
+      if (callLayout.showCallerNumber && !primary.identity.displayName.isNullOrBlank()) {
         Text(
           text = primary.number,
           style = MaterialTheme.typography.titleMedium,
-          color = Color(0xFFA6B0BE),
+          fontSize = callLayout.numberSizeSp.sp,
+          fontWeight = if (callLayout.numberBold) FontWeight.SemiBold else FontWeight.Normal,
+          color = callLayout.numberColorArgb?.let { Color(it) } ?: Color(0xFFA6B0BE),
           fontFamily = settings.numberFont.toFontFamily()
         )
       }
 
-      Spacer(Modifier.height(8.dp))
+      if (callLayout.showCallStatus) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+          text = callStateLabel(primary.state, session.activeDurationSeconds),
+          style = MaterialTheme.typography.titleMedium,
+          fontSize = callLayout.statusSizeSp.sp,
+          fontWeight = if (callLayout.statusBold) FontWeight.SemiBold else FontWeight.Normal,
+          color = callLayout.statusColorArgb?.let { Color(it) } ?: Color(resolvedTheme.accentColorArgb),
+          fontFamily = settings.numberFont.toFontFamily()
+        )
+      }
 
-      Text(
-        text = callStateLabel(primary.state, session.activeDurationSeconds),
-        style = MaterialTheme.typography.titleMedium,
-        color = Color(resolvedTheme.accentColorArgb),
-        fontFamily = settings.numberFont.toFontFamily()
-      )
-
-      Spacer(Modifier.height(8.dp))
-      CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
-      primary.identity.externalStatusNote?.let { note ->
-        Spacer(Modifier.height(4.dp))
-        Text(note, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA0A6))
+      if (callLayout.showExtraInfo) {
+        Spacer(Modifier.height(8.dp))
+        CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
+        primary.identity.externalStatusNote?.let { note ->
+          Spacer(Modifier.height(4.dp))
+          Text(note, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA0A6))
+        }
       }
       if (dragUpHintVisible) {
         Spacer(Modifier.height(6.dp))
@@ -1052,19 +1159,17 @@ private fun FullScreenCallLayout(
           }
         }
         Spacer(Modifier.height(8.dp))
-        Surface(
-          shape = CircleShape,
-          color = endColor,
-          modifier = Modifier
-            .size(68.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onEndCall)
-            .testTag("end_call_button")
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.CallEnd, contentDescription = "Cancel Call", tint = Color.White, modifier = Modifier.size(30.dp))
-          }
-        }
+        StyledCallActionButton(
+          config = endOverride ?: ButtonStyleConfig(id = "end_btn", heightDp = 68, shape = com.example.sonicdialer.theme.DialpadShapeStyle.CIRCLE),
+          fallbackLabel = "End",
+          fallbackIcon = Icons.Default.CallEnd,
+          fallbackBgColor = endColor,
+          fallbackContentColor = Color.White,
+          lowRamMode = settings.lowRamMode,
+          reduceMotion = reduceMotion,
+          testTagName = "end_call_button",
+          onClick = onEndCall
+        )
       }
     } else if (isRinging) {
       Row(
@@ -1096,7 +1201,14 @@ private fun FullScreenCallLayout(
         callColor = answerColor,
         declineColor = declineColor,
         onAnswer = onAnswer,
-        onDecline = onDecline
+        onDecline = onDecline,
+        answerConfig = answerBtnCfg,
+        declineConfig = declineBtnCfg,
+        showAcceptButton = callLayout.showAcceptButton,
+        showDeclineButton = callLayout.showDeclineButton,
+        rowSpacingDp = callLayout.buttonRowSpacingDp,
+        lowRamMode = settings.lowRamMode,
+        reduceMotion = reduceMotion
       )
     } else if (!session.areControlsVisible) {
       Column(
@@ -1109,19 +1221,17 @@ private fun FullScreenCallLayout(
           style = MaterialTheme.typography.labelMedium,
           color = Color(0xFF9AA0A6)
         )
-        Surface(
-          shape = CircleShape,
-          color = endColor,
-          modifier = Modifier
-            .size(endSize)
-            .clip(CircleShape)
-            .clickable(onClick = onEndCall)
-            .testTag("end_call_button")
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(32.dp))
-          }
-        }
+        StyledCallActionButton(
+          config = endOverride ?: ButtonStyleConfig(id = "end_btn", heightDp = 70, shape = com.example.sonicdialer.theme.DialpadShapeStyle.CIRCLE),
+          fallbackLabel = "End",
+          fallbackIcon = Icons.Default.CallEnd,
+          fallbackBgColor = endColor,
+          fallbackContentColor = Color.White,
+          lowRamMode = settings.lowRamMode,
+          reduceMotion = reduceMotion,
+          testTagName = "end_call_button",
+          onClick = onEndCall
+        )
       }
     } else {
       val hasBluetooth = (session.audioState.supportedRoutes and CallAudioState.ROUTE_BLUETOOTH) != 0
@@ -1209,25 +1319,17 @@ private fun FullScreenCallLayout(
         }
 
         Spacer(Modifier.height(6.dp))
-        Surface(
-          shape = CircleShape,
-          color = endColor,
-          modifier = Modifier
-            .offset {
-              IntOffset(
-                (endOverride?.offsetXDp ?: 0f).dp.roundToPx(),
-                (endOverride?.offsetYDp ?: 0f).dp.roundToPx()
-              )
-            }
-            .size(endSize)
-            .clip(CircleShape)
-            .clickable(onClick = onEndCall)
-            .testTag("end_call_button")
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(32.dp))
-          }
-        }
+        StyledCallActionButton(
+          config = endOverride ?: ButtonStyleConfig(id = "end_btn", heightDp = 70, shape = com.example.sonicdialer.theme.DialpadShapeStyle.CIRCLE),
+          fallbackLabel = "End",
+          fallbackIcon = Icons.Default.CallEnd,
+          fallbackBgColor = endColor,
+          fallbackContentColor = Color.White,
+          lowRamMode = settings.lowRamMode,
+          reduceMotion = reduceMotion,
+          testTagName = "end_call_button",
+          onClick = onEndCall
+        )
       }
     }
     Spacer(Modifier.height(14.dp))

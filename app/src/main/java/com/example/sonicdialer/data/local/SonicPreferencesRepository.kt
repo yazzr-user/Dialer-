@@ -113,6 +113,31 @@ class SonicPreferencesRepository(private val context: Context) {
     val LIQUID_GLASS_INTENSITY = floatPreferencesKey("liquid_glass_intensity")
     val VOICE_HISTORY_ENABLED = booleanPreferencesKey("voice_history_enabled")
     val VOICE_TTS_FEEDBACK_ENABLED = booleanPreferencesKey("voice_tts_feedback_enabled")
+    val AI_FREE_ONLY_MODE = booleanPreferencesKey("ai_free_only_mode")
+    val AI_AUTO_FAILOVER_ENABLED = booleanPreferencesKey("ai_auto_failover_enabled")
+    val AI_CLOUDFLARE_ACCOUNT_ID = stringPreferencesKey("ai_cloudflare_account_id")
+    val REMOTE_ANIMATION_CATALOGUE_URL = stringPreferencesKey("remote_animation_catalogue_url")
+    val STORE_CACHE_MAX_MB = intPreferencesKey("store_cache_max_mb")
+    val CONFIRM_BEFORE_EXIT_DIALER = booleanPreferencesKey("confirm_before_exit_dialer")
+    val DIALPAD_SOUND_ENABLED = booleanPreferencesKey("dialpad_sound_enabled")
+    val DIALPAD_SHOW_RECENT_CALLS = booleanPreferencesKey("dialpad_show_recent_calls")
+    val DIALPAD_SHOW_FAVOURITES_STRIP = booleanPreferencesKey("dialpad_show_favourites_strip")
+    val SHOW_CONTACT_PHOTOS_DIKPAD = booleanPreferencesKey("show_contact_photos_dialpad")
+    val SHOW_CONTACT_PHOTOS_RECENTS = booleanPreferencesKey("show_contact_photos_recents")
+    val SHOW_CONTACT_PHOTOS_CALLS = booleanPreferencesKey("show_contact_photos_calls")
+    val SORT_CONTACTS_FIRST_NAME = booleanPreferencesKey("sort_contacts_first_name")
+    val MISSED_CALL_NOTIFS_ENABLED = booleanPreferencesKey("missed_call_notifs_enabled")
+    val NOTIF_SHOW_CALLER_ID = booleanPreferencesKey("notif_show_caller_id")
+    val NOTIF_HIDE_NUMBER_LOCKSCREEN = booleanPreferencesKey("notif_hide_number_lockscreen")
+    val GAME_MODE_ENABLED = booleanPreferencesKey("game_mode_enabled")
+    val GAME_MODE_PAUSE_HEAVY_ANIMS = booleanPreferencesKey("game_mode_pause_heavy_anims")
+    val GAME_MODE_PAUSE_BG_AI = booleanPreferencesKey("game_mode_pause_bg_ai")
+    val GAME_MODE_LOWER_IMAGE_CACHE = booleanPreferencesKey("game_mode_lower_image_cache")
+    val GAME_MODE_DISABLE_GLASS_BLUR = booleanPreferencesKey("game_mode_disable_glass_blur")
+    val GAME_MODE_HIDE_DYNAMIC_PILL = booleanPreferencesKey("game_mode_hide_dynamic_pill")
+    val PERF_REDUCE_MOTION = booleanPreferencesKey("perf_reduce_motion")
+    val PERF_DISABLE_SHADOWS = booleanPreferencesKey("perf_disable_shadows")
+    val PERF_LIMIT_CALL_HISTORY_DEPTH = intPreferencesKey("perf_limit_call_history_depth")
   }
 
   val settingsFlow: Flow<SonicSettings> = context.sonicDataStore.data
@@ -191,12 +216,37 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.AI_TOTAL_TOKENS] = next.aiTotalTokensEstimate.coerceAtLeast(0L)
       prefs[Keys.AI_DAILY_LIMIT] = next.aiDailyRequestLimit.coerceIn(5, 500)
       prefs[Keys.AI_LANGUAGE] = next.aiPreferredLanguage.name
+      prefs[Keys.AI_FREE_ONLY_MODE] = next.aiFreeOnlyMode
+      prefs[Keys.AI_AUTO_FAILOVER_ENABLED] = next.aiAutoFailoverEnabled
+      prefs[Keys.AI_CLOUDFLARE_ACCOUNT_ID] = next.aiCloudflareAccountId
       prefs[Keys.REMOTE_THEME_CATALOGUE_URL] = next.remoteThemeCatalogueUrl
+      prefs[Keys.REMOTE_ANIMATION_CATALOGUE_URL] = next.remoteAnimationCatalogueUrl
+      prefs[Keys.STORE_CACHE_MAX_MB] = next.storeCacheMaxMb.coerceIn(8, 256)
       prefs[Keys.TWO_FINGER_PINCH_MINIMIZE] = next.twoFingerPinchMinimizeEnabled
       prefs[Keys.LONG_PRESS_CUSTOMIZATION] = next.longPressCustomizationEnabled
       prefs[Keys.LIQUID_GLASS_INTENSITY] = next.liquidGlassIntensity.coerceIn(0f, 1f)
       prefs[Keys.VOICE_HISTORY_ENABLED] = next.voiceHistoryEnabled
       prefs[Keys.VOICE_TTS_FEEDBACK_ENABLED] = next.voiceTtsFeedbackEnabled
+      prefs[Keys.CONFIRM_BEFORE_EXIT_DIALER] = next.confirmBeforeExitDialer
+      prefs[Keys.DIALPAD_SOUND_ENABLED] = next.dialpadSoundEnabled
+      prefs[Keys.DIALPAD_SHOW_RECENT_CALLS] = next.dialpadShowRecentCalls
+      prefs[Keys.DIALPAD_SHOW_FAVOURITES_STRIP] = next.dialpadShowFavouritesStrip
+      prefs[Keys.SHOW_CONTACT_PHOTOS_DIKPAD] = next.showContactPhotosInDialpad
+      prefs[Keys.SHOW_CONTACT_PHOTOS_RECENTS] = next.showContactPhotosInRecents
+      prefs[Keys.SHOW_CONTACT_PHOTOS_CALLS] = next.showContactPhotosInCalls
+      prefs[Keys.SORT_CONTACTS_FIRST_NAME] = next.sortContactsByFirstName
+      prefs[Keys.MISSED_CALL_NOTIFS_ENABLED] = next.missedCallNotificationsEnabled
+      prefs[Keys.NOTIF_SHOW_CALLER_ID] = next.notificationShowCallerId
+      prefs[Keys.NOTIF_HIDE_NUMBER_LOCKSCREEN] = next.notificationPrivacyHideNumberOnLockscreen
+      prefs[Keys.GAME_MODE_ENABLED] = next.gameModeEnabled
+      prefs[Keys.GAME_MODE_PAUSE_HEAVY_ANIMS] = next.gameModePauseHeavyAnimations
+      prefs[Keys.GAME_MODE_PAUSE_BG_AI] = next.gameModePauseBackgroundAi
+      prefs[Keys.GAME_MODE_LOWER_IMAGE_CACHE] = next.gameModeLowerImageCache
+      prefs[Keys.GAME_MODE_DISABLE_GLASS_BLUR] = next.gameModeDisableGlassBlur
+      prefs[Keys.GAME_MODE_HIDE_DYNAMIC_PILL] = next.gameModeHideDynamicPillOverlay
+      prefs[Keys.PERF_REDUCE_MOTION] = next.perfReduceMotion
+      prefs[Keys.PERF_DISABLE_SHADOWS] = next.perfDisableShadows
+      prefs[Keys.PERF_LIMIT_CALL_HISTORY_DEPTH] = next.perfLimitCallHistoryDepth.coerceIn(50, 500)
     }
   }
 
@@ -274,12 +324,37 @@ class SonicPreferencesRepository(private val context: Context) {
       aiTotalTokensEstimate = (prefs[Keys.AI_TOTAL_TOKENS] ?: 0L).coerceAtLeast(0L),
       aiDailyRequestLimit = (prefs[Keys.AI_DAILY_LIMIT] ?: 60).coerceIn(5, 500),
       aiPreferredLanguage = enumOrDefault(prefs[Keys.AI_LANGUAGE], AiLanguageOption.AUTO),
+      aiFreeOnlyMode = prefs[Keys.AI_FREE_ONLY_MODE] ?: true,
+      aiAutoFailoverEnabled = prefs[Keys.AI_AUTO_FAILOVER_ENABLED] ?: true,
+      aiCloudflareAccountId = prefs[Keys.AI_CLOUDFLARE_ACCOUNT_ID] ?: "",
       remoteThemeCatalogueUrl = prefs[Keys.REMOTE_THEME_CATALOGUE_URL] ?: "",
+      remoteAnimationCatalogueUrl = prefs[Keys.REMOTE_ANIMATION_CATALOGUE_URL] ?: "",
+      storeCacheMaxMb = (prefs[Keys.STORE_CACHE_MAX_MB] ?: 32).coerceIn(8, 256),
       twoFingerPinchMinimizeEnabled = prefs[Keys.TWO_FINGER_PINCH_MINIMIZE] ?: true,
       longPressCustomizationEnabled = prefs[Keys.LONG_PRESS_CUSTOMIZATION] ?: true,
       liquidGlassIntensity = (prefs[Keys.LIQUID_GLASS_INTENSITY] ?: 0.85f).coerceIn(0f, 1f),
       voiceHistoryEnabled = prefs[Keys.VOICE_HISTORY_ENABLED] ?: true,
-      voiceTtsFeedbackEnabled = prefs[Keys.VOICE_TTS_FEEDBACK_ENABLED] ?: false
+      voiceTtsFeedbackEnabled = prefs[Keys.VOICE_TTS_FEEDBACK_ENABLED] ?: false,
+      confirmBeforeExitDialer = prefs[Keys.CONFIRM_BEFORE_EXIT_DIALER] ?: false,
+      dialpadSoundEnabled = prefs[Keys.DIALPAD_SOUND_ENABLED] ?: true,
+      dialpadShowRecentCalls = prefs[Keys.DIALPAD_SHOW_RECENT_CALLS] ?: true,
+      dialpadShowFavouritesStrip = prefs[Keys.DIALPAD_SHOW_FAVOURITES_STRIP] ?: true,
+      showContactPhotosInDialpad = prefs[Keys.SHOW_CONTACT_PHOTOS_DIKPAD] ?: true,
+      showContactPhotosInRecents = prefs[Keys.SHOW_CONTACT_PHOTOS_RECENTS] ?: true,
+      showContactPhotosInCalls = prefs[Keys.SHOW_CONTACT_PHOTOS_CALLS] ?: true,
+      sortContactsByFirstName = prefs[Keys.SORT_CONTACTS_FIRST_NAME] ?: true,
+      missedCallNotificationsEnabled = prefs[Keys.MISSED_CALL_NOTIFS_ENABLED] ?: true,
+      notificationShowCallerId = prefs[Keys.NOTIF_SHOW_CALLER_ID] ?: true,
+      notificationPrivacyHideNumberOnLockscreen = prefs[Keys.NOTIF_HIDE_NUMBER_LOCKSCREEN] ?: false,
+      gameModeEnabled = prefs[Keys.GAME_MODE_ENABLED] ?: false,
+      gameModePauseHeavyAnimations = prefs[Keys.GAME_MODE_PAUSE_HEAVY_ANIMS] ?: true,
+      gameModePauseBackgroundAi = prefs[Keys.GAME_MODE_PAUSE_BG_AI] ?: true,
+      gameModeLowerImageCache = prefs[Keys.GAME_MODE_LOWER_IMAGE_CACHE] ?: true,
+      gameModeDisableGlassBlur = prefs[Keys.GAME_MODE_DISABLE_GLASS_BLUR] ?: true,
+      gameModeHideDynamicPillOverlay = prefs[Keys.GAME_MODE_HIDE_DYNAMIC_PILL] ?: false,
+      perfReduceMotion = prefs[Keys.PERF_REDUCE_MOTION] ?: false,
+      perfDisableShadows = prefs[Keys.PERF_DISABLE_SHADOWS] ?: false,
+      perfLimitCallHistoryDepth = (prefs[Keys.PERF_LIMIT_CALL_HISTORY_DEPTH] ?: 250).coerceIn(50, 500)
     )
   }
 

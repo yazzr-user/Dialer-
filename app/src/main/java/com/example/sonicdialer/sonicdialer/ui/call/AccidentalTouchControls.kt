@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -20,14 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,8 +46,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.sonicdialer.data.model.AnswerGestureMode
 import com.example.sonicdialer.data.model.DeclineGestureMode
+import com.example.sonicdialer.theme.ButtonStyleConfig
+import com.example.sonicdialer.ui.components.StyledCallActionButton
+import com.example.sonicdialer.ui.components.StyledImageFillLayer
+import com.example.sonicdialer.ui.components.buttonShapeFor
+import com.example.sonicdialer.ui.components.resolveButtonIcon
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -76,29 +82,51 @@ fun ProtectedSwipeSlider(
   accentColor: Color,
   sensitivity: Float,
   onTrigger: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  buttonConfig: ButtonStyleConfig? = null,
+  lowRamMode: Boolean = false
 ) {
   var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+  val resolvedColor = buttonConfig?.bgColorArgb?.let { Color(it) } ?: accentColor
+  val textColor = buttonConfig?.textColorArgb?.let { Color(it) } ?: resolvedColor
+  val displayLabel = buttonConfig?.labelText?.takeIf { it.isNotBlank() }?.let {
+    if (isAnswer) "Swipe right: $it" else "Swipe left: $it"
+  } ?: label
+  val borderColor = buttonConfig?.borderColorArgb?.let { Color(it) } ?: resolvedColor.copy(alpha = 0.45f)
+  val borderWidth = (buttonConfig?.borderWidthDp ?: 1f).coerceIn(0.5f, 4f).dp
+  val iconVec = resolveButtonIcon(
+    buttonConfig?.iconName ?: if (isAnswer) "call" else "call_end",
+    if (isAnswer) Icons.Default.Call else Icons.Default.CallEnd
+  )
 
   BoxWithConstraints(
     modifier = modifier
       .fillMaxWidth()
-      .height(58.dp)
+      .height(60.dp)
       .clip(RoundedCornerShape(50))
-      .background(accentColor.copy(alpha = 0.14f))
-      .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(50))
-      .padding(4.dp)
+      .background(resolvedColor.copy(alpha = 0.16f))
+      .border(borderWidth, borderColor, RoundedCornerShape(50))
       .testTag(if (isAnswer) "swipe_answer_track" else "swipe_decline_track")
   ) {
     val density = LocalDensity.current
-    val knobSizePx = with(density) { 50.dp.toPx() }
-    val maxTravelPx = (with(density) { maxWidth.toPx() } - knobSizePx).coerceAtLeast(1f)
+    val knobSizePx = with(density) { 52.dp.toPx() }
+    val innerPadPx = with(density) { 4.dp.toPx() }
+    val maxTravelPx = (with(density) { maxWidth.toPx() } - knobSizePx - innerPadPx * 2f).coerceAtLeast(1f)
+
+    if (buttonConfig?.bgImage?.hasImage == true) {
+      StyledImageFillLayer(
+        transform = buttonConfig.bgImage,
+        lowRamMode = lowRamMode,
+        modifier = Modifier.matchParentSize()
+      )
+    }
 
     Text(
-      text = label,
+      text = displayLabel,
       style = MaterialTheme.typography.labelLarge,
-      color = accentColor,
-      fontWeight = FontWeight.SemiBold,
+      fontSize = (buttonConfig?.fontSizeSp ?: 14f).sp,
+      fontWeight = if (buttonConfig?.fontWeightBold != false) FontWeight.SemiBold else FontWeight.Medium,
+      color = textColor,
       modifier = Modifier.align(Alignment.Center)
     )
 
@@ -107,10 +135,11 @@ fun ProtectedSwipeSlider(
 
     Box(
       modifier = Modifier
+        .padding(4.dp)
         .offset { IntOffset(currentX.roundToInt(), 0) }
-        .size(50.dp)
-        .clip(CircleShape)
-        .background(accentColor)
+        .size(52.dp)
+        .clip(buttonConfig?.let { buttonShapeFor(it) } ?: CircleShape)
+        .background(resolvedColor)
         .pointerInput(maxTravelPx, sensitivity, isAnswer) {
           detectHorizontalDragGestures(
             onDragEnd = {
@@ -133,19 +162,28 @@ fun ProtectedSwipeSlider(
         },
       contentAlignment = Alignment.Center
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-          imageVector = if (isAnswer) Icons.Default.Call else Icons.Default.CallEnd,
-          contentDescription = label,
-          tint = if (isAnswer) Color.Black else Color.White,
-          modifier = Modifier.size(20.dp)
+      if (buttonConfig?.bgImage?.hasImage == true) {
+        StyledImageFillLayer(
+          transform = buttonConfig.bgImage,
+          lowRamMode = lowRamMode,
+          modifier = Modifier.fillMaxSize()
         )
-        Icon(
-          imageVector = if (isAnswer) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-          contentDescription = null,
-          tint = if (isAnswer) Color.Black else Color.White,
-          modifier = Modifier.size(16.dp)
-        )
+      }
+      if (buttonConfig?.iconVisible != false) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Icon(
+            imageVector = iconVec,
+            contentDescription = displayLabel,
+            tint = if (isAnswer) Color.Black else Color.White,
+            modifier = Modifier.size((buttonConfig?.iconSizeDp ?: 20).coerceIn(14, 28).dp)
+          )
+          Icon(
+            imageVector = if (isAnswer) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+            contentDescription = null,
+            tint = if (isAnswer) Color.Black else Color.White,
+            modifier = Modifier.size(16.dp)
+          )
+        }
       }
     }
   }
@@ -158,11 +196,19 @@ fun PressAndHoldActionButton(
   accentColor: Color,
   sensitivity: Float,
   onTrigger: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  buttonConfig: ButtonStyleConfig? = null,
+  lowRamMode: Boolean = false
 ) {
   var isHolding by remember { mutableStateOf(false) }
   var progress by remember { mutableFloatStateOf(0f) }
   val requiredMs = remember(sensitivity) { AccidentalTouchMath.holdRequiredMillis(sensitivity) }
+  val resolvedAccent = buttonConfig?.bgColorArgb?.let { Color(it) } ?: accentColor
+  val btnShape = buttonConfig?.let { buttonShapeFor(it) } ?: CircleShape
+  val iconVec = resolveButtonIcon(
+    buttonConfig?.iconName ?: if (isAnswer) "call" else "call_end",
+    if (isAnswer) Icons.Default.Call else Icons.Default.CallEnd
+  )
 
   LaunchedEffect(isHolding) {
     if (!isHolding) {
@@ -191,9 +237,9 @@ fun PressAndHoldActionButton(
     Box(
       contentAlignment = Alignment.Center,
       modifier = Modifier
-        .size(66.dp)
+        .size(68.dp)
         .clip(CircleShape)
-        .background(accentColor.copy(alpha = 0.18f))
+        .background(resolvedAccent.copy(alpha = 0.18f))
         .pointerInput(Unit) {
           detectTapGestures(
             onPress = {
@@ -207,29 +253,43 @@ fun PressAndHoldActionButton(
       if (progress > 0f) {
         CircularProgressIndicator(
           progress = { progress },
-          color = accentColor,
+          color = resolvedAccent,
           strokeWidth = 4.dp,
-          modifier = Modifier.size(64.dp)
+          modifier = Modifier.size(66.dp)
         )
       }
       Box(
         modifier = Modifier
-          .size(52.dp)
-          .clip(CircleShape)
-          .background(accentColor),
+          .size(54.dp)
+          .clip(btnShape)
+          .background(resolvedAccent)
+          .border(
+            width = (buttonConfig?.borderWidthDp ?: 1.2f).dp,
+            color = buttonConfig?.borderColorArgb?.let { Color(it) } ?: Color.White.copy(alpha = 0.35f),
+            shape = btnShape
+          ),
         contentAlignment = Alignment.Center
       ) {
-        Icon(
-          imageVector = if (isAnswer) Icons.Default.Call else Icons.Default.CallEnd,
-          contentDescription = label,
-          tint = if (isAnswer) Color.Black else Color.White,
-          modifier = Modifier.size(24.dp)
-        )
+        if (buttonConfig?.bgImage?.hasImage == true) {
+          StyledImageFillLayer(
+            transform = buttonConfig.bgImage,
+            lowRamMode = lowRamMode,
+            modifier = Modifier.fillMaxSize()
+          )
+        }
+        if (buttonConfig?.iconVisible != false) {
+          Icon(
+            imageVector = iconVec,
+            contentDescription = buttonConfig?.labelText?.ifBlank { label } ?: label,
+            tint = buttonConfig?.textColorArgb?.let { Color(it) } ?: if (isAnswer) Color.Black else Color.White,
+            modifier = Modifier.size((buttonConfig?.iconSizeDp ?: 24).coerceIn(14, 34).dp)
+          )
+        }
       }
     }
     Spacer(Modifier.height(4.dp))
     Text(
-      text = if (isHolding) "Keep holding..." else "Hold: $label",
+      text = if (isHolding) "Keep holding..." else "Hold: ${buttonConfig?.labelText?.ifBlank { label } ?: label}",
       style = MaterialTheme.typography.labelSmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -242,7 +302,10 @@ fun ConfirmTapActionButton(
   isAnswer: Boolean,
   accentColor: Color,
   onTrigger: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  buttonConfig: ButtonStyleConfig? = null,
+  lowRamMode: Boolean = false,
+  reduceMotion: Boolean = false
 ) {
   var armed by remember { mutableStateOf(false) }
 
@@ -253,42 +316,30 @@ fun ConfirmTapActionButton(
     }
   }
 
-  Surface(
-    shape = RoundedCornerShape(50),
-    color = if (armed) accentColor else accentColor.copy(alpha = 0.2f),
-    modifier = modifier
-      .height(54.dp)
-      .border(1.5.dp, accentColor, RoundedCornerShape(50))
-      .clickable {
-        if (armed) {
-          armed = false
-          onTrigger()
-        } else {
-          armed = true
-        }
+  val resolvedConfig = (buttonConfig ?: ButtonStyleConfig(id = if (isAnswer) "answer_btn" else "decline_btn")).copy(
+    labelText = if (armed) "Tap Again!" else buttonConfig?.labelText?.ifBlank { label } ?: label
+  )
+
+  StyledCallActionButton(
+    config = resolvedConfig,
+    fallbackLabel = label,
+    fallbackIcon = if (isAnswer) Icons.Default.Call else Icons.Default.CallEnd,
+    fallbackBgColor = if (armed) accentColor else accentColor.copy(alpha = 0.88f),
+    fallbackContentColor = if (isAnswer) Color.Black else Color.White,
+    lowRamMode = lowRamMode,
+    reduceMotion = reduceMotion,
+    isArmed = armed,
+    testTagName = if (isAnswer) "confirm_answer_button" else "confirm_decline_button",
+    onClick = {
+      if (armed) {
+        armed = false
+        onTrigger()
+      } else {
+        armed = true
       }
-      .testTag(if (isAnswer) "confirm_answer_button" else "confirm_decline_button")
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 18.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center
-    ) {
-      Icon(
-        imageVector = if (isAnswer) Icons.Default.Call else Icons.Default.CallEnd,
-        contentDescription = label,
-        tint = if (armed) (if (isAnswer) Color.Black else Color.White) else accentColor,
-        modifier = Modifier.size(20.dp)
-      )
-      Spacer(Modifier.width(8.dp))
-      Text(
-        text = if (armed) "Tap Again!" else label,
-        style = MaterialTheme.typography.labelLarge,
-        color = if (armed) (if (isAnswer) Color.Black else Color.White) else accentColor,
-        fontWeight = FontWeight.SemiBold
-      )
-    }
-  }
+    },
+    modifier = modifier
+  )
 }
 
 @Composable
@@ -300,80 +351,100 @@ fun IncomingProtectedControls(
   declineColor: Color,
   onAnswer: () -> Unit,
   onDecline: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  answerConfig: ButtonStyleConfig? = null,
+  declineConfig: ButtonStyleConfig? = null,
+  showAcceptButton: Boolean = true,
+  showDeclineButton: Boolean = true,
+  rowSpacingDp: Int = 24,
+  lowRamMode: Boolean = false,
+  reduceMotion: Boolean = false
 ) {
   Column(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
-    // Keep Answer and Decline generously separated so gaming thumbs never mis-tap!
     if (answerMode == AnswerGestureMode.SWIPE && declineMode == DeclineGestureMode.SWIPE) {
-      ProtectedSwipeSlider(
-        label = "Swipe right to Answer",
-        isAnswer = true,
-        accentColor = callColor,
-        sensitivity = sensitivity,
-        onTrigger = onAnswer
-      )
-      Spacer(Modifier.height(4.dp))
-      ProtectedSwipeSlider(
-        label = "Swipe left to Decline",
-        isAnswer = false,
-        accentColor = declineColor,
-        sensitivity = sensitivity,
-        onTrigger = onDecline
-      )
+      if (showAcceptButton) {
+        ProtectedSwipeSlider(
+          label = "Swipe right to Answer",
+          isAnswer = true,
+          accentColor = callColor,
+          sensitivity = sensitivity,
+          onTrigger = onAnswer,
+          buttonConfig = answerConfig,
+          lowRamMode = lowRamMode
+        )
+      }
+      if (showAcceptButton && showDeclineButton) {
+        Spacer(Modifier.height(4.dp))
+      }
+      if (showDeclineButton) {
+        ProtectedSwipeSlider(
+          label = "Swipe left to Decline",
+          isAnswer = false,
+          accentColor = declineColor,
+          sensitivity = sensitivity,
+          onTrigger = onDecline,
+          buttonConfig = declineConfig,
+          lowRamMode = lowRamMode
+        )
+      }
     } else {
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-          when (declineMode) {
-            DeclineGestureMode.PRESS_AND_HOLD -> PressAndHoldActionButton(
-              label = "Decline",
-              isAnswer = false,
-              accentColor = declineColor,
-              sensitivity = sensitivity,
-              onTrigger = onDecline
-            )
-            DeclineGestureMode.TAP_CONFIRM -> ConfirmTapActionButton(
-              label = "Decline",
-              isAnswer = false,
-              accentColor = declineColor,
-              onTrigger = onDecline
-            )
-            DeclineGestureMode.SWIPE -> ConfirmTapActionButton(
-              label = "Decline",
-              isAnswer = false,
-              accentColor = declineColor,
-              onTrigger = onDecline
-            )
+        if (showDeclineButton) {
+          Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            when (declineMode) {
+              DeclineGestureMode.PRESS_AND_HOLD -> PressAndHoldActionButton(
+                label = "Decline",
+                isAnswer = false,
+                accentColor = declineColor,
+                sensitivity = sensitivity,
+                onTrigger = onDecline,
+                buttonConfig = declineConfig,
+                lowRamMode = lowRamMode
+              )
+              DeclineGestureMode.TAP_CONFIRM, DeclineGestureMode.SWIPE -> ConfirmTapActionButton(
+                label = "Decline",
+                isAnswer = false,
+                accentColor = declineColor,
+                onTrigger = onDecline,
+                buttonConfig = declineConfig,
+                lowRamMode = lowRamMode,
+                reduceMotion = reduceMotion
+              )
+            }
           }
         }
-        Spacer(Modifier.width(24.dp))
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-          when (answerMode) {
-            AnswerGestureMode.PRESS_AND_HOLD -> PressAndHoldActionButton(
-              label = "Answer",
-              isAnswer = true,
-              accentColor = callColor,
-              sensitivity = sensitivity,
-              onTrigger = onAnswer
-            )
-            AnswerGestureMode.DOUBLE_CONFIRM -> ConfirmTapActionButton(
-              label = "Answer",
-              isAnswer = true,
-              accentColor = callColor,
-              onTrigger = onAnswer
-            )
-            AnswerGestureMode.SWIPE -> ConfirmTapActionButton(
-              label = "Answer",
-              isAnswer = true,
-              accentColor = callColor,
-              onTrigger = onAnswer
-            )
+        if (showAcceptButton && showDeclineButton) {
+          Spacer(Modifier.width(rowSpacingDp.coerceIn(8, 56).dp))
+        }
+        if (showAcceptButton) {
+          Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            when (answerMode) {
+              AnswerGestureMode.PRESS_AND_HOLD -> PressAndHoldActionButton(
+                label = "Answer",
+                isAnswer = true,
+                accentColor = callColor,
+                sensitivity = sensitivity,
+                onTrigger = onAnswer,
+                buttonConfig = answerConfig,
+                lowRamMode = lowRamMode
+              )
+              AnswerGestureMode.DOUBLE_CONFIRM, AnswerGestureMode.SWIPE -> ConfirmTapActionButton(
+                label = "Answer",
+                isAnswer = true,
+                accentColor = callColor,
+                onTrigger = onAnswer,
+                buttonConfig = answerConfig,
+                lowRamMode = lowRamMode,
+                reduceMotion = reduceMotion
+              )
+            }
           }
         }
       }

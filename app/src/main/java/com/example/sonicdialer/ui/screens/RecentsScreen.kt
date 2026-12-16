@@ -700,7 +700,9 @@ private fun CallLogRowCard(
         ContactAvatar(
           name = item.cachedName ?: item.number,
           photoUri = item.photoUri,
-          size = 44.dp
+          size = 44.dp,
+          customPhoto = item.customPhoto,
+          showPhoto = settings.showContactPhotosInRecents
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

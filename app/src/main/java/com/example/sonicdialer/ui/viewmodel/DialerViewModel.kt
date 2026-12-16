@@ -23,7 +23,9 @@ import com.example.sonicdialer.data.local.CallRecordingEntity
 import com.example.sonicdialer.data.local.CallReminderEntity
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
 import com.example.sonicdialer.data.local.SpamReportEntity
+import com.example.sonicdialer.data.local.toPhotoCustomization
 import com.example.sonicdialer.data.model.AiProviderOption
+import com.example.sonicdialer.data.model.AvatarShapeOption
 import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.ButtonPressType
 import com.example.sonicdialer.data.model.CallLogFilter
@@ -46,7 +48,13 @@ import com.example.sonicdialer.telecom.PlayerSnapshot
 import com.example.sonicdialer.telecom.RecordingCapabilityReport
 import com.example.sonicdialer.telecom.RecordingPlayerController
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.theme.AnimationEffectStyle
+import com.example.sonicdialer.theme.AnimationPackItem
+import com.example.sonicdialer.theme.AnimationTarget
 import com.example.sonicdialer.theme.ButtonStyleConfig
+import com.example.sonicdialer.theme.CallScreenLayoutConfig
+import com.example.sonicdialer.theme.CallScreenSlot
+import com.example.sonicdialer.theme.ExternalThemeJsonConverter
 import com.example.sonicdialer.theme.ImageTransformConfig
 import com.example.sonicdialer.theme.LocalImagePaletteExtractor
 import com.example.sonicdialer.theme.RemoteThemeCatalogueItem
@@ -98,14 +106,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   private val _dialedDigits = MutableStateFlow("")
   val dialedDigits: StateFlow<String> = _dialedDigits.asStateFlow()
 
-  private val _contacts = MutableStateFlow<List<ContactItem>>(emptyList())
-  val contacts: StateFlow<List<ContactItem>> = _contacts.asStateFlow()
+  private val _rawContacts = MutableStateFlow<List<ContactItem>>(emptyList())
 
   private val _contactsSearch = MutableStateFlow("")
   val contactsSearch: StateFlow<String> = _contactsSearch.asStateFlow()
 
-  private val _callLog = MutableStateFlow<List<CallLogItem>>(emptyList())
-  val callLog: StateFlow<List<CallLogItem>> = _callLog.asStateFlow()
+  private val _rawCallLog = MutableStateFlow<List<CallLogItem>>(emptyList())
 
   private val _callLogFilter = MutableStateFlow(CallLogFilter.ALL)
   val callLogFilter: StateFlow<CallLogFilter> = _callLogFilter.asStateFlow()
@@ -242,6 +248,27 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   private val _credentialRefreshTick = MutableStateFlow(0)
   val credentialRefreshTick: StateFlow<Int> = _credentialRefreshTick.asStateFlow()
 
+  private val _aiCooldownSeconds = MutableStateFlow<Map<AiProviderOption, Int>>(emptyMap())
+  val aiCooldownSeconds: StateFlow<Map<AiProviderOption, Int>> = _aiCooldownSeconds.asStateFlow()
+
+  private val _storageUsage = MutableStateFlow(ThemeAssetStorage.computeStorageUsage(app))
+  val storageUsage: StateFlow<ThemeAssetStorage.StorageUsageBreakdown> = _storageUsage.asStateFlow()
+
+  val availableAnimationPacks: StateFlow<List<AnimationPackItem>> = combine(
+    container.animationStoreManager.downloadedPacks,
+    container.animationStoreManager.remoteCatalogue
+  ) { _, _ ->
+    container.animationStoreManager.allAvailablePacks()
+  }.stateIn(
+    viewModelScope,
+    SharingStarted.WhileSubscribed(5000),
+    container.animationStoreManager.allAvailablePacks()
+  )
+  val animationTargetAssignments: StateFlow<Map<AnimationTarget, AnimationEffectStyle>> =
+    container.animationStoreManager.targetAssignments
+  val animationStoreStatus: StateFlow<String?> = container.animationStoreManager.statusMessage
+  val isAnimationStoreLoading: StateFlow<Boolean> = container.animationStoreManager.isLoading
+
   val blockRules: StateFlow<List<BlockedRuleEntity>> = container.spamBlockRepository.rulesFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -255,6 +282,41 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     container.database.contactPreferenceDao().observeAll()
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  val contacts: StateFlow<List<ContactItem>> = combine(
+    _rawContacts,
+    contactPreferences,
+    settings
+  ) { rawList, prefs, currentSettings ->
+    val prefByLookup = prefs.associateBy { it.contactLookupKey }
+    val prefByNorm = prefs.associateBy { PhoneNumberUtils.normalize(it.phoneNumber) }
+    val enriched = rawList.map { c ->
+      val pref = prefByLookup[c.lookupKey]
+        ?: c.phoneNumbers.firstNotNullOfOrNull { prefByNorm[it.normalizedNumber] }
+      c.copy(customPhoto = pref?.toPhotoCustomization())
+    }
+    if (currentSettings.sortContactsByFirstName) {
+      enriched.sortedBy { it.displayName.lowercase(Locale.ROOT) }
+    } else {
+      enriched.sortedBy { c ->
+        val parts = c.displayName.trim().split(Regex("\\s+"))
+        (parts.lastOrNull() ?: c.displayName).lowercase(Locale.ROOT)
+      }
+    }
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val callLog: StateFlow<List<CallLogItem>> = combine(
+    _rawCallLog,
+    contactPreferences,
+    settings
+  ) { rawLogs, prefs, currentSettings ->
+    val prefByNorm = prefs.associateBy { PhoneNumberUtils.normalize(it.phoneNumber) }
+    val depth = currentSettings.perfLimitCallHistoryDepth.coerceIn(50, 500)
+    rawLogs.take(depth).map { entry ->
+      val customPhoto = prefByNorm[entry.normalizedNumber]?.toPhotoCustomization()
+      if (customPhoto != null) entry.copy(customPhoto = customPhoto) else entry
+    }
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
   val reminders: StateFlow<List<CallReminderEntity>> =
     container.database.callReminderDao().observeAll()
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -267,16 +329,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     container.database.automationRuleDao().observeAll()
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-  val callAnalytics: StateFlow<CallAnalyticsSummary> = _callLog
+  val callAnalytics: StateFlow<CallAnalyticsSummary> = callLog
     .map { logs -> AnalyticsEngine.compute(logs) }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CallAnalyticsSummary())
 
-  val t9Matches: StateFlow<List<T9MatchResult>> = combine(_dialedDigits, _contacts) { query, all ->
+  val t9Matches: StateFlow<List<T9MatchResult>> = combine(_dialedDigits, contacts) { query, all ->
     PhoneNumberUtils.searchContactsT9(query, all)
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   val filteredCallLog: StateFlow<List<CallLogItem>> = combine(
-    _callLog, _callLogFilter, _callLogSearch
+    callLog, _callLogFilter, _callLogSearch
   ) { items, filter, query ->
     items.filter { item ->
       val matchesFilter = when (filter) {
@@ -296,7 +358,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-  val filteredContacts: StateFlow<List<ContactItem>> = combine(_contacts, _contactsSearch) { list, q ->
+  val filteredContacts: StateFlow<List<ContactItem>> = combine(contacts, _contactsSearch) { list, q ->
     val clean = q.trim().lowercase()
     if (clean.isEmpty()) list
     else list.filter { c ->
@@ -307,6 +369,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
   init {
     refreshSystemData()
+    refreshStorageUsage()
     viewModelScope.launch {
       val initialSettings = container.preferencesRepository.settingsFlow.first()
       playerController.seedSavedState(
@@ -322,6 +385,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         refreshSystemData()
       }
     }
+    viewModelScope.launch {
+      while (true) {
+        refreshAiCooldownSnapshot()
+        delay(1000L)
+      }
+    }
   }
 
   fun refreshSystemData() {
@@ -330,9 +399,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val currentSettings = settings.value
       _sims.value = container.simRepository.getActiveSims(currentSettings)
-      val loadedContacts = container.contactsRepository.loadAllContacts()
-      _contacts.value = loadedContacts
-      _callLog.value = container.callLogRepository.loadCallLog()
+      _rawContacts.value = container.contactsRepository.loadAllContacts()
+      _rawCallLog.value = container.callLogRepository.loadCallLog()
     }
   }
 
@@ -510,7 +578,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun toggleFavorite(contact: ContactItem) {
     viewModelScope.launch {
       container.contactsRepository.toggleStarred(contact.id, !contact.isStarred)
-      _contacts.value = container.contactsRepository.loadAllContacts()
+      _rawContacts.value = container.contactsRepository.loadAllContacts()
     }
   }
 
@@ -519,7 +587,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
       val pairs = numbers.filter { it.isNotBlank() }
         .map { it to ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE }
       if (container.contactsRepository.insertContact(name, pairs)) {
-        _contacts.value = container.contactsRepository.loadAllContacts()
+        _rawContacts.value = container.contactsRepository.loadAllContacts()
       }
     }
   }
@@ -529,7 +597,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
       val pairs = numbers.filter { it.isNotBlank() }
         .map { it to ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE }
       if (container.contactsRepository.updateContact(contactId, name, pairs)) {
-        _contacts.value = container.contactsRepository.loadAllContacts()
+        _rawContacts.value = container.contactsRepository.loadAllContacts()
       }
     }
   }
@@ -537,7 +605,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteContact(contactId: Long) {
     viewModelScope.launch {
       if (container.contactsRepository.deleteContact(contactId)) {
-        _contacts.value = container.contactsRepository.loadAllContacts()
+        _rawContacts.value = container.contactsRepository.loadAllContacts()
       }
     }
   }
@@ -551,10 +619,76 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun saveContactCustomPhoto(
+    contact: ContactItem,
+    sourceUri: Uri?,
+    shape: AvatarShapeOption,
+    zoom: Float,
+    offsetX: Float,
+    offsetY: Float,
+    cornerRadiusDp: Int
+  ) {
+    viewModelScope.launch {
+      val dao = container.database.contactPreferenceDao()
+      val existing = dao.findByLookupKey(contact.lookupKey)
+        ?: dao.findByNumber(contact.primaryNumber)
+      val oldPath = existing?.customPhotoPath.orEmpty()
+      val newPath = if (sourceUri != null) {
+        ThemeAssetStorage.importContactPhoto(app, sourceUri, contact.lookupKey).getOrElse { err ->
+          _callFeedbackMessage.value = "Failed to save contact photo: ${err.message ?: "error"}"
+          return@launch
+        }
+      } else {
+        oldPath
+      }
+      if (newPath.isNotBlank() && oldPath.isNotBlank() && newPath != oldPath) {
+        ThemeAssetStorage.deleteFileIfExists(oldPath)
+      }
+      val base = existing ?: ContactPreferenceEntity(
+        contactLookupKey = contact.lookupKey,
+        phoneNumber = contact.primaryNumber
+      )
+      dao.upsert(
+        base.copy(
+          customPhotoPath = newPath,
+          customPhotoShape = shape.name,
+          customPhotoZoom = zoom.coerceIn(0.6f, 3.0f),
+          customPhotoOffsetX = offsetX.coerceIn(-300f, 300f),
+          customPhotoOffsetY = offsetY.coerceIn(-300f, 300f),
+          customPhotoCornerRadiusDp = cornerRadiusDp.coerceIn(0, 36)
+        )
+      )
+      refreshStorageUsage()
+      _callFeedbackMessage.value = "Updated photo for ${contact.displayName}."
+    }
+  }
+
+  fun clearContactCustomPhoto(contact: ContactItem) {
+    viewModelScope.launch {
+      val dao = container.database.contactPreferenceDao()
+      val existing = dao.findByLookupKey(contact.lookupKey)
+        ?: dao.findByNumber(contact.primaryNumber)
+        ?: return@launch
+      ThemeAssetStorage.deleteFileIfExists(existing.customPhotoPath)
+      dao.upsert(
+        existing.copy(
+          customPhotoPath = "",
+          customPhotoShape = AvatarShapeOption.CIRCLE.name,
+          customPhotoZoom = 1.0f,
+          customPhotoOffsetX = 0f,
+          customPhotoOffsetY = 0f,
+          customPhotoCornerRadiusDp = 14
+        )
+      )
+      refreshStorageUsage()
+      _callFeedbackMessage.value = "Removed custom photo for ${contact.displayName}."
+    }
+  }
+
   fun deleteCallLogEntry(id: Long) {
     viewModelScope.launch {
       if (container.callLogRepository.deleteCallLogEntry(id)) {
-        _callLog.value = container.callLogRepository.loadCallLog()
+        _rawCallLog.value = container.callLogRepository.loadCallLog()
       }
     }
   }
@@ -562,7 +696,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun clearAllCallLog() {
     viewModelScope.launch {
       if (container.callLogRepository.clearAllCallLog()) {
-        _callLog.value = emptyList()
+        _rawCallLog.value = emptyList()
       }
     }
   }
@@ -570,7 +704,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun addBlockRule(type: BlockRuleType, pattern: String, label: String) {
     viewModelScope.launch {
       container.spamBlockRepository.addRule(type, pattern, label)
-      _callLog.value = container.callLogRepository.loadCallLog()
+      _rawCallLog.value = container.callLogRepository.loadCallLog()
     }
   }
 
@@ -583,21 +717,21 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteBlockRule(rule: BlockedRuleEntity) {
     viewModelScope.launch {
       container.spamBlockRepository.deleteRule(rule)
-      _callLog.value = container.callLogRepository.loadCallLog()
+      _rawCallLog.value = container.callLogRepository.loadCallLog()
     }
   }
 
   fun reportSpam(number: String, category: String = "SPAM", notes: String = "", fraudEvidence: Boolean = false) {
     viewModelScope.launch {
       container.spamBlockRepository.reportSpam(number, category, notes, fraudEvidence)
-      _callLog.value = container.callLogRepository.loadCallLog()
+      _rawCallLog.value = container.callLogRepository.loadCallLog()
     }
   }
 
   fun clearSpamReport(number: String) {
     viewModelScope.launch {
       container.spamBlockRepository.clearSpamReport(number)
-      _callLog.value = container.callLogRepository.loadCallLog()
+      _rawCallLog.value = container.callLogRepository.loadCallLog()
     }
   }
 
@@ -817,6 +951,22 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     transform: (ButtonStyleConfig) -> ButtonStyleConfig
   ) = container.themeManager.updateButtonConfig(screen, buttonId, transform)
 
+  fun updateCallLayout(
+    slot: CallScreenSlot,
+    transform: (CallScreenLayoutConfig) -> CallScreenLayoutConfig
+  ) = container.themeManager.updateCallLayout(slot, transform)
+
+  fun resetCallLayout(slot: CallScreenSlot) = container.themeManager.resetCallLayout(slot)
+
+  fun importExternalThemeJson(rawJson: String, preferredName: String? = null): Result<SonicThemeConfig> {
+    val converted = ExternalThemeJsonConverter.convertToSonicTheme(rawJson, preferredName)
+    converted.onSuccess { theme ->
+      container.themeManager.saveCustomTheme(theme, applyImmediately = true)
+      _callFeedbackMessage.value = "Converted & applied '${theme.name}'."
+    }
+    return converted
+  }
+
   fun applyScreenOverrideGlobally(screen: ThemeTargetScreen) {
     container.themeManager.applyScreenOverrideGlobally(screen)
     _callFeedbackMessage.value = "Applied ${screen.label} style globally."
@@ -931,6 +1081,76 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     _remoteThemeStatus.value = "Removed theme from local library."
   }
 
+  // --- Animation Store & Storage Management ---
+
+  fun fetchRemoteAnimations(manifestUrl: String) {
+    viewModelScope.launch {
+      updateSettings { it.copy(remoteAnimationCatalogueUrl = manifestUrl) }
+      container.animationStoreManager.fetchRemoteCatalogue(manifestUrl)
+      refreshStorageUsage()
+    }
+  }
+
+  fun downloadAnimationPack(pack: AnimationPackItem) {
+    viewModelScope.launch {
+      container.animationStoreManager.downloadPack(pack)
+      refreshStorageUsage()
+    }
+  }
+
+  fun applyAnimationPack(pack: AnimationPackItem, targets: Set<AnimationTarget>) {
+    container.animationStoreManager.applyPackToTargets(pack, targets)
+  }
+
+  fun assignAnimationStyle(target: AnimationTarget, style: AnimationEffectStyle) {
+    container.animationStoreManager.assignStyle(target, style)
+  }
+
+  fun deleteDownloadedAnimationPack(packId: String) {
+    container.animationStoreManager.deleteDownloadedPack(packId)
+    refreshStorageUsage()
+  }
+
+  fun clearAnimationCache() {
+    container.animationStoreManager.clearAllDownloadedPacks()
+    refreshStorageUsage()
+  }
+
+  fun refreshStorageUsage() {
+    viewModelScope.launch(Dispatchers.IO) {
+      _storageUsage.value = ThemeAssetStorage.computeStorageUsage(app)
+    }
+  }
+
+  fun clearRemoteThemeCache() {
+    ThemeAssetStorage.clearRemoteThemeCache(app)
+    _remoteThemes.value = emptyList()
+    _remoteThemeStatus.value = "Cleared cached online themes."
+    refreshStorageUsage()
+  }
+
+  fun clearAllThemeAssets() {
+    ThemeAssetStorage.clearAllThemeAssets(app)
+    refreshStorageUsage()
+    _callFeedbackMessage.value = "Cleared imported theme & button images."
+  }
+
+  fun clearAllContactPhotos() {
+    viewModelScope.launch {
+      ThemeAssetStorage.clearAllContactPhotos(app)
+      contactPreferences.value.filter { it.customPhotoPath.isNotBlank() }.forEach { pref ->
+        container.database.contactPreferenceDao().upsert(pref.copy(customPhotoPath = ""))
+      }
+      refreshStorageUsage()
+      _callFeedbackMessage.value = "Cleared all custom contact photos."
+    }
+  }
+
+  fun applyGameModeLowCachePolicy() {
+    app.clearImageMemoryCache()
+    _callFeedbackMessage.value = "Trimmed image memory cache."
+  }
+
   // --- Hybrid AI Assistant, Security & Connection Test ---
 
   fun hasAiKeyConfigured(provider: AiProviderOption = settings.value.aiProvider): Boolean {
@@ -959,11 +1179,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     _callFeedbackMessage.value = "Cleared stored key for ${provider.label}."
   }
 
+  fun clearAiCooldown(provider: AiProviderOption) {
+    container.aiProviderAdapter.cooldownTracker.clearCooldown(provider)
+    refreshAiCooldownSnapshot()
+  }
+
+  private fun refreshAiCooldownSnapshot() {
+    val map = container.aiProviderAdapter.cooldownTracker.getActiveCooldowns()
+    if (_aiCooldownSeconds.value != map) {
+      _aiCooldownSeconds.value = map
+    }
+  }
+
   fun testAiConnection() {
     if (_isTestingConnection.value) return
     viewModelScope.launch {
       _isTestingConnection.value = true
       _connectionTestResult.value = container.aiProviderAdapter.testConnection(settings.value)
+      refreshAiCooldownSnapshot()
       _isTestingConnection.value = false
     }
   }
@@ -975,7 +1208,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     _ambiguousContactCandidates.value = emptyList()
     _pendingCallConfirmation.value = null
 
-    val intent = OfflineCommandParser.parse(clean, _contacts.value)
+    val intent = OfflineCommandParser.parse(clean, contacts.value)
     when (intent) {
       is ParsedAssistantIntent.PlaceCallCandidate -> {
         when {
@@ -1010,7 +1243,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
       }
       is ParsedAssistantIntent.CallLastNumber -> {
-        val lastCall = _callLog.value.firstOrNull { it.number.isNotBlank() }
+        val lastCall = callLog.value.firstOrNull { it.number.isNotBlank() }
         if (lastCall == null) {
           appendAssistantMsg(
             isUser = false,
@@ -1040,7 +1273,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val todayStart = cal.timeInMillis
         cal.add(Calendar.DAY_OF_YEAR, -1)
         val yesterdayStart = cal.timeInMillis
-        val yesterdayCalls = _callLog.value.filter {
+        val yesterdayCalls = callLog.value.filter {
           it.dateMillis in yesterdayStart until todayStart
         }.take(6)
         val reply = if (yesterdayCalls.isEmpty()) {
@@ -1053,7 +1286,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         appendAssistantMsg(isUser = false, text = reply, modeBadge = "Offline NLU • Yesterday")
       }
       is ParsedAssistantIntent.ShowMissedCalls -> {
-        val missed = _callLog.value.filter { it.callType == CallLog.Calls.MISSED_TYPE }.take(5)
+        val missed = callLog.value.filter { it.callType == CallLog.Calls.MISSED_TYPE }.take(5)
         val reply = if (missed.isEmpty()) {
           "You have no missed calls in your recent call history."
         } else {
@@ -1066,9 +1299,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
       is ParsedAssistantIntent.ShowCallHistory -> {
         val target = intent.contactQuery.orEmpty()
         val matching = if (target.isBlank()) {
-          _callLog.value.take(5)
+          callLog.value.take(5)
         } else {
-          _callLog.value.filter {
+          callLog.value.filter {
             (it.cachedName?.contains(target, ignoreCase = true) == true) || it.number.contains(target)
           }.take(5)
         }
@@ -1082,7 +1315,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         appendAssistantMsg(isUser = false, text = reply, modeBadge = "Offline NLU • History")
       }
       is ParsedAssistantIntent.SearchContact -> {
-        val matches = OfflineCommandParser.findMatchingContacts(intent.query, _contacts.value).take(5)
+        val matches = OfflineCommandParser.findMatchingContacts(intent.query, contacts.value).take(5)
         val reply = if (matches.isEmpty()) {
           "No contacts matched \"${intent.query}\"."
         } else {
@@ -1117,7 +1350,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
       }
       is ParsedAssistantIntent.CreateReminder -> {
-        val matches = OfflineCommandParser.findMatchingContacts(intent.targetQuery, _contacts.value)
+        val matches = OfflineCommandParser.findMatchingContacts(intent.targetQuery, contacts.value)
         val contact = matches.firstOrNull()
         val num = contact?.primaryNumber ?: intent.targetQuery
         scheduleReminder(num, contact?.displayName, intent.note, intent.delayMinutes)
@@ -1193,7 +1426,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       _isAssistantBusy.value = true
       val stats = callAnalytics.value
-      val contextInfo = "Total recent calls: ${stats.totalCalls}, Missed: ${stats.missedCount}, Contacts: ${_contacts.value.size}"
+      val contextInfo = "Total recent calls: ${stats.totalCalls}, Missed: ${stats.missedCount}, Contacts: ${contacts.value.size}"
       val res = container.aiProviderAdapter.askAssistant(currentSettings, cleanPrompt, contextInfo)
       if (res.success) {
         recordAiUsage(res.estimatedTokens)

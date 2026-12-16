@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import com.example.sonicdialer.data.local.ContactPreferenceDao
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
 import com.example.sonicdialer.data.local.SonicPreferencesRepository
+import com.example.sonicdialer.data.local.toPhotoCustomization
 import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.CallerIdSource
 import com.example.sonicdialer.data.model.CallerIdentity
@@ -198,6 +199,9 @@ class SonicCallManager(
           }
           contactPrefCache[pref.phoneNumber] = pref
         }
+        if (activeCalls.isNotEmpty()) {
+          refreshCallSession()
+        }
       }
     }
   }
@@ -353,12 +357,14 @@ class SonicCallManager(
 
     val number = extractNumber(call)
     val telecomName = call.details?.callerDisplayName
+    val customPhoto = findContactPrefSync(number)?.toPhotoCustomization()
     resolvedIdentities[id] = CallerIdentity(
       normalizedNumber = number,
       displayName = telecomName,
       businessCategory = null,
       source = if (!telecomName.isNullOrBlank()) CallerIdSource.GOOGLE_CARRIER else CallerIdSource.UNKNOWN,
-      spamStatus = SpamStatus.UNKNOWN
+      spamStatus = SpamStatus.UNKNOWN,
+      customPhoto = customPhoto
     )
 
     if (_sessionState.value.isRingerSilenced && state == Call.STATE_RINGING) {
@@ -380,8 +386,10 @@ class SonicCallManager(
     }
 
     scope.launch {
-      val identity = callerIdRepository.resolveCaller(number, telecomName, currentSettings)
+      val resolved = callerIdRepository.resolveCaller(number, telecomName, currentSettings)
       if (!activeCalls.containsKey(id)) return@launch
+      val latestCustom = findContactPrefSync(number)?.toPhotoCustomization()
+      val identity = if (latestCustom != null) resolved.copy(customPhoto = latestCustom) else resolved
       resolvedIdentities[id] = identity
       refreshCallSession()
 
@@ -1005,13 +1013,15 @@ class SonicCallManager(
         else -> null
       }
       val number = extractNumber(call)
-      val identity = resolvedIdentities[id] ?: CallerIdentity(
+      val latestCustomPhoto = findContactPrefSync(number)?.toPhotoCustomization()
+      val baseIdentity = resolvedIdentities[id] ?: CallerIdentity(
         normalizedNumber = number,
         displayName = details?.callerDisplayName,
         businessCategory = null,
         source = CallerIdSource.UNKNOWN,
         spamStatus = SpamStatus.UNKNOWN
       )
+      val identity = if (latestCustomPhoto != null) baseIdentity.copy(customPhoto = latestCustomPhoto) else baseIdentity
       val connectTime = details?.connectTimeMillis?.takeIf { it > 0L }
         ?: optimisticConnectTimes[id]
         ?: 0L
@@ -1109,11 +1119,16 @@ class SonicCallManager(
       primary.state != Call.STATE_DISCONNECTING &&
       primary.state != Call.STATE_SELECT_PHONE_ACCOUNT
 
+    val suppressedByGameMode = currentSettings.gameModeEnabled &&
+      currentSettings.gameModeHideDynamicPillOverlay &&
+      primary?.state != Call.STATE_RINGING
+
     val shouldShow = validState &&
       hasOverlayPerm &&
       !s.isIslandDismissedVisually &&
       !isInCallActivityForeground &&
       !isKeyguardLocked() &&
+      !suppressedByGameMode &&
       (isDynamicIslandMode || (currentSettings.floatingCallPillEnabled && primary?.state != Call.STATE_RINGING))
 
     if (!shouldShow || primary == null) {

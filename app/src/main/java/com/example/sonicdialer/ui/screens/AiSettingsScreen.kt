@@ -49,6 +49,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.sonicdialer.ai.AiCallResult
+import com.example.sonicdialer.ai.AiModelCatalog
+import com.example.sonicdialer.ai.FreeModelPolicy
 import com.example.sonicdialer.ai.VisionCapabilityResolver
 import com.example.sonicdialer.data.model.AiLanguageOption
 import com.example.sonicdialer.data.model.AiProviderOption
@@ -63,6 +65,8 @@ fun AiSettingsScreen(
   hasKeyConfigured: Boolean,
   isTestingConnection: Boolean,
   connectionTestResult: AiCallResult?,
+  cooldownSecondsMap: Map<AiProviderOption, Int> = emptyMap(),
+  onClearCooldown: (AiProviderOption) -> Unit = {},
   onUpdateSettings: ((SonicSettings) -> SonicSettings) -> Unit,
   onSaveApiKey: (AiProviderOption, String) -> Unit,
   onClearApiKey: (AiProviderOption) -> Unit,
@@ -77,6 +81,17 @@ fun AiSettingsScreen(
   var showKeyPlain by remember { mutableStateOf(false) }
   var baseUrlDraft by remember(settings.aiProvider, settings.aiBaseUrl) { mutableStateOf(settings.aiBaseUrl) }
   var modelDraft by remember(settings.aiProvider, settings.aiModel) { mutableStateOf(settings.aiModel) }
+  var cfAccountDraft by remember(settings.aiCloudflareAccountId) { mutableStateOf(settings.aiCloudflareAccountId) }
+
+  val curatedModels = remember(settings.aiProvider, settings.aiFreeOnlyMode) {
+    AiModelCatalog.modelsFor(settings.aiProvider).filter {
+      !settings.aiFreeOnlyMode || it.isFreeTier
+    }
+  }
+  val freePolicyError = remember(settings.aiProvider, modelDraft, settings.aiFreeOnlyMode) {
+    FreeModelPolicy.validate(settings.aiProvider, modelDraft, settings.aiFreeOnlyMode)
+  }
+  val activeCooldownSec = cooldownSecondsMap[settings.aiProvider] ?: 0
 
   LazyColumn(
     modifier = modifier
@@ -96,7 +111,7 @@ fun AiSettingsScreen(
         Column {
           Text("AI Settings & Keystore", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
           Text(
-            "Bring-your-own-key HTTPS adapter • Encrypted via Android Keystore",
+            "Free-tier safe HTTPS adapter • Keystore AES-GCM encrypted",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
@@ -105,7 +120,7 @@ fun AiSettingsScreen(
     }
 
     item {
-      AiSectionCard("Hybrid AI Controls") {
+      AiSectionCard("Hybrid AI & Cost Guardrails") {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -123,6 +138,44 @@ fun AiSettingsScreen(
             checked = settings.aiEnabled,
             onCheckedChange = { onUpdateSettings { s -> s.copy(aiEnabled = it) } },
             modifier = Modifier.testTag("ai_enabled_switch")
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("FREE ONLY Mode (Recommended)", style = MaterialTheme.typography.bodyLarge)
+            Text(
+              "Blocks paid models and restricts OpenRouter to ':free' and free-tier endpoints",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          Switch(
+            checked = settings.aiFreeOnlyMode,
+            onCheckedChange = { onUpdateSettings { s -> s.copy(aiFreeOnlyMode = it) } },
+            modifier = Modifier.testTag("ai_free_only_switch")
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("Auto-Failover Across Free Providers", style = MaterialTheme.typography.bodyLarge)
+            Text(
+              "Automatically tries configured Gemini/Groq/OpenRouter/Cloudflare if one hits 429 cooldown",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          Switch(
+            checked = settings.aiAutoFailoverEnabled,
+            onCheckedChange = { onUpdateSettings { s -> s.copy(aiAutoFailoverEnabled = it) } },
+            modifier = Modifier.testTag("ai_failover_switch")
           )
         }
         Row(
@@ -165,6 +218,8 @@ fun AiSettingsScreen(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           AiProviderOption.entries.forEach { provider ->
+            val lockedByFree = settings.aiFreeOnlyMode && !provider.supportsFreeTier
+            val cdSec = cooldownSecondsMap[provider] ?: 0
             FilterChip(
               selected = settings.aiProvider == provider,
               onClick = {
@@ -176,10 +231,58 @@ fun AiSettingsScreen(
                   )
                 }
               },
-              label = { Text(provider.label) },
+              label = {
+                val suffix = when {
+                  cdSec > 0 -> " (${cdSec}s)"
+                  lockedByFree -> " (Paid)"
+                  else -> ""
+                }
+                Text("${provider.label}$suffix")
+              },
               modifier = Modifier.testTag("ai_provider_${provider.name.lowercase()}")
             )
           }
+        }
+
+        if (activeCooldownSec > 0) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = sonic.warningAmber.copy(alpha = 0.14f),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Row(
+              modifier = Modifier.padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Text(
+                "${settings.aiProvider.label} cooldown active (${activeCooldownSec}s)",
+                style = MaterialTheme.typography.labelSmall,
+                color = sonic.warningAmber,
+                modifier = Modifier.weight(1f)
+              )
+              OutlinedButton(onClick = { onClearCooldown(settings.aiProvider) }) {
+                Text("Reset")
+              }
+            }
+          }
+        }
+
+        if (settings.aiProvider == AiProviderOption.CLOUDFLARE_WORKERS_AI) {
+          OutlinedTextField(
+            value = cfAccountDraft,
+            onValueChange = {
+              cfAccountDraft = it
+              onUpdateSettings { s -> s.copy(aiCloudflareAccountId = it.trim()) }
+            },
+            label = { Text("Cloudflare Account ID") },
+            placeholder = { Text("32-char Cloudflare account ID") },
+            supportingText = { Text("Required for /accounts/{id}/ai/run/{model}") },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("cloudflare_account_id_input")
+          )
         }
 
         OutlinedTextField(
@@ -193,6 +296,25 @@ fun AiSettingsScreen(
           singleLine = true,
           modifier = Modifier.fillMaxWidth()
         )
+
+        if (curatedModels.isNotEmpty()) {
+          Text("Verified Models", style = MaterialTheme.typography.labelLarge)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            curatedModels.forEach { spec ->
+              FilterChip(
+                selected = modelDraft == spec.id,
+                onClick = {
+                  modelDraft = spec.id
+                  onUpdateSettings { s -> s.copy(aiModel = spec.id) }
+                },
+                label = {
+                  Text(if (spec.supportsVision) "${spec.label} • Vision" else spec.label)
+                }
+              )
+            }
+          }
+        }
+
         OutlinedTextField(
           value = modelDraft,
           onValueChange = {
@@ -204,6 +326,22 @@ fun AiSettingsScreen(
           singleLine = true,
           modifier = Modifier.fillMaxWidth()
         )
+
+        if (freePolicyError != null) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = sonic.declineRed.copy(alpha = 0.14f),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Text(
+              text = freePolicyError,
+              style = MaterialTheme.typography.labelSmall,
+              color = sonic.declineRed,
+              modifier = Modifier.padding(10.dp)
+            )
+          }
+        }
+
         val visionCheck = remember(settings.aiProvider, modelDraft) {
           VisionCapabilityResolver.check(settings.aiProvider, modelDraft)
         }
@@ -313,11 +451,15 @@ fun AiSettingsScreen(
             color = if (result.success) sonic.callGreen.copy(alpha = 0.14f) else sonic.declineRed.copy(alpha = 0.14f),
             modifier = Modifier.fillMaxWidth()
           ) {
+            val attribution = result.providerUsed?.let { p ->
+              val m = result.modelUsed?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+              "${p.label}$m • "
+            }.orEmpty()
             Text(
               text = if (result.success) {
-                "Connected (HTTP ${result.httpStatus}, ${result.latencyMs} ms): ${result.text}"
+                "${attribution}Connected (HTTP ${result.httpStatus}, ${result.latencyMs} ms): ${result.text}"
               } else {
-                result.errorMessage ?: "Connection failed"
+                "$attribution${result.errorMessage ?: "Connection failed"}"
               },
               style = MaterialTheme.typography.labelMedium,
               color = if (result.success) sonic.callGreen else sonic.declineRed,

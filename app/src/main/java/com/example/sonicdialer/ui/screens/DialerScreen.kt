@@ -224,7 +224,7 @@ fun DialerScreen(
           verticalArrangement = Arrangement.spacedBy(4.dp),
           contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
         ) {
-          if (favorites.isNotEmpty()) {
+          if (favorites.isNotEmpty() && settings.dialpadShowFavouritesStrip) {
             item(key = "favourites_header") {
               Text(
                 text = "Favourites",
@@ -239,6 +239,7 @@ fun DialerScreen(
                 items(favorites, key = { it.id }) { contact ->
                   FavouriteQuickTile(
                     contact = contact,
+                    showPhoto = settings.showContactPhotosInDialpad,
                     onCall = {
                       if (contact.primaryNumber.isNotEmpty()) {
                         onPlaceCall(contact.primaryNumber, null, false) {
@@ -257,7 +258,7 @@ fun DialerScreen(
             }
           }
 
-          if (recentCalls.isNotEmpty()) {
+          if (recentCalls.isNotEmpty() && settings.dialpadShowRecentCalls) {
             item(key = "recent_calls_header") {
               Text(
                 text = "Recent Calls",
@@ -291,7 +292,7 @@ fun DialerScreen(
                 }
               )
             }
-          } else if (favorites.isEmpty()) {
+          } else if (favorites.isEmpty() || (!settings.dialpadShowFavouritesStrip && !settings.dialpadShowRecentCalls)) {
             item(key = "empty_prompt") {
               Box(
                 modifier = Modifier
@@ -373,7 +374,9 @@ fun DialerScreen(
                 ContactAvatar(
                   name = match.contact.displayName,
                   photoUri = match.contact.photoUri,
-                  size = 40.dp
+                  size = 40.dp,
+                  customPhoto = match.contact.customPhoto,
+                  showPhoto = settings.showContactPhotosInDialpad
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -576,7 +579,8 @@ fun DialerScreen(
     val dialpadShape = when (sonic.themeConfig.dialpadShapeStyle) {
       DialpadShapeStyle.CIRCLE -> CircleShape
       DialpadShapeStyle.SQUIRCLE -> RoundedCornerShape(18.dp)
-      DialpadShapeStyle.PILL -> RoundedCornerShape(50)
+      DialpadShapeStyle.PILL, DialpadShapeStyle.OVAL -> RoundedCornerShape(50)
+      DialpadShapeStyle.CUSTOM -> RoundedCornerShape(sonic.themeConfig.cornerRadiusDp.dp)
     }
     val dialpadButtonBg = Color(sonic.themeConfig.dialpadButtonColorArgb)
     val dialpadTextColor = Color(sonic.themeConfig.dialpadTextColorArgb)
@@ -789,6 +793,7 @@ fun DialerScreen(
 @Composable
 private fun FavouriteQuickTile(
   contact: ContactItem,
+  showPhoto: Boolean = true,
   onCall: () -> Unit,
   onMessage: () -> Unit
 ) {
@@ -807,7 +812,13 @@ private fun FavouriteQuickTile(
       verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
       Box(contentAlignment = Alignment.BottomEnd) {
-        ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp)
+        ContactAvatar(
+          name = contact.displayName,
+          photoUri = contact.photoUri,
+          size = 44.dp,
+          customPhoto = contact.customPhoto,
+          showPhoto = showPhoto
+        )
         Icon(
           imageVector = Icons.Default.Star,
           contentDescription = null,
@@ -875,7 +886,9 @@ private fun DialerRecentCallRow(
     ContactAvatar(
       name = title,
       photoUri = item.photoUri,
-      size = 38.dp
+      size = 38.dp,
+      customPhoto = item.customPhoto,
+      showPhoto = settings.showContactPhotosInDialpad
     )
     Spacer(Modifier.width(12.dp))
     Column(modifier = Modifier.weight(1f)) {

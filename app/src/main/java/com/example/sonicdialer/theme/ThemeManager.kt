@@ -151,6 +151,26 @@ class ThemeManager(private val context: Context) {
     }
   }
 
+  fun updateCallLayout(
+    slot: CallScreenSlot,
+    transform: (CallScreenLayoutConfig) -> CallScreenLayoutConfig
+  ) {
+    val current = _activeTheme.value
+    val existing = current.resolveCallLayout(slot)
+    val updated = CallScreenLayoutConfig.sanitize(transform(existing))
+    val nextMap = current.callLayouts.toMutableMap().apply {
+      put(slot, updated)
+    }
+    applyTheme(current.copy(isBuiltIn = false, callLayouts = nextMap))
+  }
+
+  fun resetCallLayout(slot: CallScreenSlot) {
+    val current = _activeTheme.value
+    if (!current.callLayouts.containsKey(slot)) return
+    val nextMap = current.callLayouts.toMutableMap().apply { remove(slot) }
+    applyTheme(current.copy(isBuiltIn = false, callLayouts = nextMap))
+  }
+
   fun applyScreenOverrideGlobally(sourceScreen: ThemeTargetScreen) {
     val current = _activeTheme.value
     val sourceOv = current.screenOverrides[sourceScreen] ?: return

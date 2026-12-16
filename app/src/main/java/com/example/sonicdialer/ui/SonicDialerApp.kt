@@ -89,6 +89,10 @@ import com.example.sonicdialer.ui.components.LiquidNavItem
 import com.example.sonicdialer.ui.components.PinchGestureMath
 import com.example.sonicdialer.ui.components.PopupDustbinTarget
 import com.example.sonicdialer.ui.components.ThemeBackgroundImageLayer
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.sonicdialer.ui.screens.AiSettingsScreen
 import com.example.sonicdialer.ui.screens.AnalyticsAutomationScreen
 import com.example.sonicdialer.ui.screens.ContactsScreen
@@ -96,15 +100,34 @@ import com.example.sonicdialer.ui.screens.DialerScreen
 import com.example.sonicdialer.ui.screens.IncomingCallThemeEditorScreen
 import com.example.sonicdialer.ui.screens.PhysicalButtonsScreen
 import com.example.sonicdialer.ui.screens.RecentsScreen
-import com.example.sonicdialer.ui.screens.SettingsScreen
 import com.example.sonicdialer.ui.screens.ShieldAndRecordingsScreen
 import com.example.sonicdialer.ui.screens.SonicAssistantScreen
 import com.example.sonicdialer.ui.screens.ThemeStudioScreen
 import com.example.sonicdialer.ui.screens.VisualPositionEditorScreen
+import com.example.sonicdialer.ui.screens.settings.CallSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.ContactSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.DialPadSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.DynamicIslandSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.GameModeSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.GeneralSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.NotificationSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.PerformanceSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.PrivacyPermissionsSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.SettingsHubScreen
+import com.example.sonicdialer.ui.screens.settings.SonicShieldSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.StorageDownloadsSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.VoiceAssistantSettingsScreen
+import com.example.sonicdialer.ui.screens.stores.AnimationStoreScreen
+import com.example.sonicdialer.ui.screens.stores.OnlineThemeStoreScreen
+import com.example.sonicdialer.ui.screens.studios.ButtonStudioScreen
+import com.example.sonicdialer.ui.screens.studios.CallLayoutStudioScreen
+import com.example.sonicdialer.ui.screens.studios.CallStudioMode
+import com.example.sonicdialer.ui.screens.studios.ContactPhotoStudioScreen
 import com.example.sonicdialer.ui.viewmodel.DialerViewModel
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.SonicDialerTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 object SonicRoutes {
   const val DIALER = "dialer"
@@ -119,6 +142,26 @@ object SonicRoutes {
   const val ASSISTANT = "assistant"
   const val AI_SETTINGS = "ai_settings"
   const val ANALYTICS = "analytics"
+  const val SETTINGS_GENERAL = "settings_general"
+  const val SETTINGS_DIALPAD = "settings_dialpad"
+  const val SETTINGS_CONTACTS = "settings_contacts"
+  const val SETTINGS_CALL = "settings_call"
+  const val STUDIO_INCOMING_CALL = "studio_incoming_call"
+  const val STUDIO_OUTGOING_CALL = "studio_outgoing_call"
+  const val STUDIO_ACTIVE_CALL = "studio_active_call"
+  const val STUDIO_ACCEPT_BTN = "studio_accept_btn"
+  const val STUDIO_DECLINE_BTN = "studio_decline_btn"
+  const val STUDIO_CONTACT_PHOTO = "studio_contact_photo"
+  const val SETTINGS_DYNAMIC_ISLAND = "settings_dynamic_island"
+  const val SETTINGS_NOTIFICATIONS = "settings_notifications"
+  const val ONLINE_THEME_STORE = "online_theme_store"
+  const val ANIMATION_STORE = "animation_store"
+  const val SETTINGS_SHIELD = "settings_shield"
+  const val SETTINGS_VOICE = "settings_voice"
+  const val SETTINGS_GAME_MODE = "settings_game_mode"
+  const val SETTINGS_PRIVACY = "settings_privacy"
+  const val SETTINGS_STORAGE = "settings_storage"
+  const val SETTINGS_PERFORMANCE = "settings_performance"
 }
 
 private val LIQUID_TABS = listOf(
@@ -208,10 +251,18 @@ fun SonicDialerApp(
   val lastButtonTestResult by viewModel.lastButtonTestResult.collectAsStateWithLifecycle()
   val recordingCapability by viewModel.recordingCapability.collectAsStateWithLifecycle()
   val isCheckingRecordingCapability by viewModel.isCheckingRecordingCapability.collectAsStateWithLifecycle()
+  val aiCooldownSeconds by viewModel.aiCooldownSeconds.collectAsStateWithLifecycle()
+  val storageUsage by viewModel.storageUsage.collectAsStateWithLifecycle()
+  val availableAnimationPacks by viewModel.availableAnimationPacks.collectAsStateWithLifecycle()
+  val animationTargetAssignments by viewModel.animationTargetAssignments.collectAsStateWithLifecycle()
+  val animationStoreStatus by viewModel.animationStoreStatus.collectAsStateWithLifecycle()
+  val isAnimationStoreLoading by viewModel.isAnimationStoreLoading.collectAsStateWithLifecycle()
 
   var dismissDefaultBanner by remember { mutableStateOf(false) }
   var showSplash by remember { mutableStateOf(!skipSplash && requestedRoute == null) }
   val snackbarHostState = remember { SnackbarHostState() }
+  val coroutineScope = rememberCoroutineScope()
+  var exitBackArmed by remember { mutableStateOf(false) }
 
   var isDraggingInAppPill by remember { mutableStateOf(false) }
   var inAppPillDragY by remember { mutableStateOf(0f) }
@@ -311,8 +362,18 @@ fun SonicDialerApp(
       viewModel.getMaskedKeyPreview(settings.aiProvider)
     }
 
-    LaunchedEffect(requestedRoute) {
+    BackHandler(enabled = isMainTab && settings.confirmBeforeExitDialer && !exitBackArmed) {
+      exitBackArmed = true
+      coroutineScope.launch {
+        snackbarHostState.showSnackbar("Press Back again to exit SONIC AI Dialer")
+        delay(2200L)
+        exitBackArmed = false
+      }
+    }
+
+    LaunchedEffect(requestedRoute, backStackEntry) {
       val target = requestedRoute ?: return@LaunchedEffect
+      if (backStackEntry == null) return@LaunchedEffect
       navController.navigate(target) {
         if (target in MAIN_TAB_ROUTES) {
           popUpTo(SonicRoutes.RECENTS) { saveState = true }
@@ -423,13 +484,16 @@ fun SonicDialerApp(
             QuickHubStrip(
               onOpenAssistant = { navController.navigate(SonicRoutes.ASSISTANT) { launchSingleTop = true } },
               onOpenThemeStudio = { navController.navigate(SonicRoutes.THEME_STUDIO) { launchSingleTop = true } },
+              onOpenThemeStore = { navController.navigate(SonicRoutes.ONLINE_THEME_STORE) { launchSingleTop = true } },
+              onOpenAnimationStore = { navController.navigate(SonicRoutes.ANIMATION_STORE) { launchSingleTop = true } },
               onOpenAnalytics = { navController.navigate(SonicRoutes.ANALYTICS) { launchSingleTop = true } },
               onOpenAiSettings = { navController.navigate(SonicRoutes.AI_SETTINGS) { launchSingleTop = true } }
             )
           }
 
+          val hideDynamicPillForGame = settings.gameModeEnabled && settings.gameModeHideDynamicPillOverlay
           // Dynamic Island OR 1-tap restore chip if visually dismissed to Dustbin
-          if (callSession.hasCalls) {
+          if (callSession.hasCalls && !hideDynamicPillForGame) {
             if (callSession.isIslandDismissedVisually) {
               LiquidGlassSurface(
                 cornerRadius = 50.dp,
@@ -657,8 +721,236 @@ fun SonicDialerApp(
               }
 
               composable(SonicRoutes.SETTINGS) {
-                SettingsScreen(
+                SettingsHubScreen(
                   settings = settings,
+                  isDefaultDialer = isDefaultDialer,
+                  isCallScreeningHeld = isCallScreeningHeld,
+                  onNavigateSection = { section ->
+                    navController.navigate(section.route) { launchSingleTop = true }
+                  },
+                  onUpdateSettings = viewModel::updateSettings,
+                  onResetAll = viewModel::resetAllSettings
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_GENERAL) {
+                GeneralSettingsScreen(
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onOpenThemeStudio = { navController.navigate(SonicRoutes.THEME_STUDIO) { launchSingleTop = true } },
+                  onOpenAnalytics = { navController.navigate(SonicRoutes.ANALYTICS) { launchSingleTop = true } },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_DIALPAD) {
+                DialPadSettingsScreen(
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_CONTACTS) {
+                ContactSettingsScreen(
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onOpenContactPhotoStudio = { navController.navigate(SonicRoutes.STUDIO_CONTACT_PHOTO) { launchSingleTop = true } },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_CALL) {
+                CallSettingsScreen(
+                  settings = settings,
+                  recordingCapability = recordingCapability,
+                  isCheckingRecordingCapability = isCheckingRecordingCapability,
+                  onCheckRecordingCapability = viewModel::checkRecordingCapability,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onOpenPhysicalButtons = { navController.navigate(SonicRoutes.PHYSICAL_BUTTONS) { launchSingleTop = true } },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.STUDIO_INCOMING_CALL) {
+                CallLayoutStudioScreen(
+                  mode = CallStudioMode.INCOMING,
+                  activeTheme = activeTheme,
+                  onUpdateCallLayout = viewModel::updateCallLayout,
+                  onResetCallLayout = viewModel::resetCallLayout,
+                  onUpdateScreenOverride = viewModel::updateScreenOverride,
+                  onImportScreenBgPhoto = viewModel::importThemeBackgroundPhoto,
+                  onOpenButtonStudio = { isAccept ->
+                    navController.navigate(
+                      if (isAccept) SonicRoutes.STUDIO_ACCEPT_BTN else SonicRoutes.STUDIO_DECLINE_BTN
+                    ) { launchSingleTop = true }
+                  },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.STUDIO_OUTGOING_CALL) {
+                CallLayoutStudioScreen(
+                  mode = CallStudioMode.OUTGOING,
+                  activeTheme = activeTheme,
+                  onUpdateCallLayout = viewModel::updateCallLayout,
+                  onResetCallLayout = viewModel::resetCallLayout,
+                  onUpdateScreenOverride = viewModel::updateScreenOverride,
+                  onImportScreenBgPhoto = viewModel::importThemeBackgroundPhoto,
+                  onOpenButtonStudio = { isAccept ->
+                    navController.navigate(
+                      if (isAccept) SonicRoutes.STUDIO_ACCEPT_BTN else SonicRoutes.STUDIO_DECLINE_BTN
+                    ) { launchSingleTop = true }
+                  },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.STUDIO_ACTIVE_CALL) {
+                CallLayoutStudioScreen(
+                  mode = CallStudioMode.ACTIVE,
+                  activeTheme = activeTheme,
+                  onUpdateCallLayout = viewModel::updateCallLayout,
+                  onResetCallLayout = viewModel::resetCallLayout,
+                  onUpdateScreenOverride = viewModel::updateScreenOverride,
+                  onImportScreenBgPhoto = viewModel::importThemeBackgroundPhoto,
+                  onOpenButtonStudio = { isAccept ->
+                    navController.navigate(
+                      if (isAccept) SonicRoutes.STUDIO_ACCEPT_BTN else SonicRoutes.STUDIO_DECLINE_BTN
+                    ) { launchSingleTop = true }
+                  },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.STUDIO_ACCEPT_BTN) {
+                ButtonStudioScreen(
+                  isAcceptButton = true,
+                  activeTheme = activeTheme,
+                  canUndo = canUndoTheme,
+                  canRedo = canRedoTheme,
+                  onUndo = viewModel::undoThemeChange,
+                  onRedo = viewModel::redoThemeChange,
+                  onUpdateButton = viewModel::updateButtonConfig,
+                  onImportButtonPhoto = viewModel::importButtonPhoto,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.STUDIO_DECLINE_BTN) {
+                ButtonStudioScreen(
+                  isAcceptButton = false,
+                  activeTheme = activeTheme,
+                  canUndo = canUndoTheme,
+                  canRedo = canRedoTheme,
+                  onUndo = viewModel::undoThemeChange,
+                  onRedo = viewModel::redoThemeChange,
+                  onUpdateButton = viewModel::updateButtonConfig,
+                  onImportButtonPhoto = viewModel::importButtonPhoto,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.STUDIO_CONTACT_PHOTO) {
+                ContactPhotoStudioScreen(
+                  contacts = allContacts,
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onSaveContactPhoto = viewModel::saveContactCustomPhoto,
+                  onClearContactPhoto = viewModel::clearContactCustomPhoto,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_DYNAMIC_ISLAND) {
+                DynamicIslandSettingsScreen(
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_NOTIFICATIONS) {
+                NotificationSettingsScreen(
+                  settings = settings,
+                  isDefaultDialer = isDefaultDialer,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.ONLINE_THEME_STORE) {
+                OnlineThemeStoreScreen(
+                  activeTheme = activeTheme,
+                  savedThemes = savedThemes,
+                  remoteThemes = remoteThemes,
+                  remoteUrl = settings.remoteThemeCatalogueUrl,
+                  isLoading = isRemoteThemesLoading,
+                  statusMessage = remoteThemeStatus,
+                  onRemoteUrlChange = { url -> viewModel.updateSettings { it.copy(remoteThemeCatalogueUrl = url) } },
+                  onFetchRemoteThemes = viewModel::fetchRemoteThemes,
+                  onApplyAndSaveTheme = viewModel::saveCustomTheme,
+                  onImportExternalJson = viewModel::importExternalThemeJson,
+                  onDeleteSavedTheme = viewModel::deleteSavedTheme,
+                  onClearRemoteCache = viewModel::clearRemoteThemeCache,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.ANIMATION_STORE) {
+                AnimationStoreScreen(
+                  settings = settings,
+                  availablePacks = availableAnimationPacks,
+                  targetAssignments = animationTargetAssignments,
+                  remoteUrl = settings.remoteAnimationCatalogueUrl,
+                  isLoading = isAnimationStoreLoading,
+                  statusMessage = animationStoreStatus,
+                  onRemoteUrlChange = { url -> viewModel.updateSettings { it.copy(remoteAnimationCatalogueUrl = url) } },
+                  onFetchRemoteCatalogue = viewModel::fetchRemoteAnimations,
+                  onDownloadPack = viewModel::downloadAnimationPack,
+                  onApplyPackToTargets = viewModel::applyAnimationPack,
+                  onAssignTargetStyle = viewModel::assignAnimationStyle,
+                  onDeleteDownloadedPack = viewModel::deleteDownloadedAnimationPack,
+                  onClearAnimationCache = viewModel::clearAnimationCache,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_SHIELD) {
+                SonicShieldSettingsScreen(
+                  settings = settings,
+                  isCallScreeningHeld = isCallScreeningHeld,
+                  onRequestCallScreening = {
+                    SystemTelephonyHelper.createCallScreeningRoleIntent(context)?.let {
+                      roleLauncher.launch(it)
+                    }
+                  },
+                  onUpdateSettings = viewModel::updateSettings,
+                  onOpenShieldTab = { navController.navigate(SonicRoutes.SHIELD) { launchSingleTop = true } },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_VOICE) {
+                VoiceAssistantSettingsScreen(
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onOpenVoiceAssistant = { navController.navigate(SonicRoutes.ASSISTANT) { launchSingleTop = true } },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_GAME_MODE) {
+                GameModeSettingsScreen(
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onApplyLowCacheNow = viewModel::applyGameModeLowCachePolicy,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_PRIVACY) {
+                PrivacyPermissionsSettingsScreen(
                   isDefaultDialer = isDefaultDialer,
                   isCallScreeningHeld = isCallScreeningHeld,
                   onRequestDefaultDialer = {
@@ -670,23 +962,30 @@ fun SonicDialerApp(
                       roleLauncher.launch(it)
                     }
                   },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_STORAGE) {
+                StorageDownloadsSettingsScreen(
+                  settings = settings,
+                  usage = storageUsage,
                   onUpdateSettings = viewModel::updateSettings,
-                  onResetAll = viewModel::resetAllSettings,
-                  onOpenPhysicalButtons = {
-                    navController.navigate(SonicRoutes.PHYSICAL_BUTTONS) { launchSingleTop = true }
-                  },
-                  onOpenThemeStudio = {
-                    navController.navigate(SonicRoutes.THEME_STUDIO) { launchSingleTop = true }
-                  },
-                  onOpenAiSettings = {
-                    navController.navigate(SonicRoutes.AI_SETTINGS) { launchSingleTop = true }
-                  },
-                  onOpenAnalytics = {
-                    navController.navigate(SonicRoutes.ANALYTICS) { launchSingleTop = true }
-                  },
-                  recordingCapability = recordingCapability,
-                  isCheckingRecordingCapability = isCheckingRecordingCapability,
-                  onCheckRecordingCapability = viewModel::checkRecordingCapability
+                  onRefreshUsage = viewModel::refreshStorageUsage,
+                  onClearRemoteThemes = viewModel::clearRemoteThemeCache,
+                  onClearThemeAssets = viewModel::clearAllThemeAssets,
+                  onClearContactPhotos = viewModel::clearAllContactPhotos,
+                  onClearAnimationCache = viewModel::clearAnimationCache,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.SETTINGS_PERFORMANCE) {
+                PerformanceSettingsScreen(
+                  settings = settings,
+                  onUpdateSettings = viewModel::updateSettings,
+                  onClearMemoryCache = viewModel::applyGameModeLowCachePolicy,
+                  onBack = { navController.popBackStack() }
                 )
               }
 
@@ -819,6 +1118,8 @@ fun SonicDialerApp(
                   hasKeyConfigured = hasAiKey,
                   isTestingConnection = isTestingConnection,
                   connectionTestResult = connectionTestResult,
+                  cooldownSecondsMap = aiCooldownSeconds,
+                  onClearCooldown = viewModel::clearAiCooldown,
                   onUpdateSettings = viewModel::updateSettings,
                   onSaveApiKey = viewModel::saveAiApiKey,
                   onClearApiKey = viewModel::clearAiApiKey,
@@ -872,6 +1173,8 @@ fun SonicDialerApp(
 private fun QuickHubStrip(
   onOpenAssistant: () -> Unit,
   onOpenThemeStudio: () -> Unit,
+  onOpenThemeStore: () -> Unit,
+  onOpenAnimationStore: () -> Unit,
   onOpenAnalytics: () -> Unit,
   onOpenAiSettings: () -> Unit
 ) {
@@ -897,6 +1200,24 @@ private fun QuickHubStrip(
         accent = MaterialTheme.colorScheme.primary,
         onClick = onOpenThemeStudio,
         tag = "quick_nav_themes"
+      )
+    }
+    item {
+      QuickHubChip(
+        label = "Theme Store",
+        icon = Icons.Default.CloudDownload,
+        accent = MaterialTheme.colorScheme.secondary,
+        onClick = onOpenThemeStore,
+        tag = "quick_nav_online_themes"
+      )
+    }
+    item {
+      QuickHubChip(
+        label = "Animations",
+        icon = Icons.Default.Animation,
+        accent = MaterialTheme.colorScheme.tertiary,
+        onClick = onOpenAnimationStore,
+        tag = "quick_nav_animations"
       )
     }
     item {

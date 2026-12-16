@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -56,14 +57,16 @@ import coil.compose.AsyncImage
 import com.example.sonicdialer.data.model.AvatarShapeOption
 import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.CallerIdSource
+import com.example.sonicdialer.data.model.ContactPhotoCustomization
 import com.example.sonicdialer.data.model.SimAccountInfo
 import com.example.sonicdialer.data.model.SpamStatus
 import com.example.ui.theme.LocalSonicColors
+import java.io.File
 
-fun avatarShapeFor(option: AvatarShapeOption): Shape = when (option) {
+fun avatarShapeFor(option: AvatarShapeOption, customCornerDp: Int = 14): Shape = when (option) {
   AvatarShapeOption.CIRCLE -> CircleShape
   AvatarShapeOption.SQUIRCLE -> RoundedCornerShape(16.dp)
-  AvatarShapeOption.ROUNDED_SQUARE -> RoundedCornerShape(10.dp)
+  AvatarShapeOption.ROUNDED_SQUARE -> RoundedCornerShape(customCornerDp.coerceIn(4, 32).dp)
 }
 
 @Composable
@@ -71,15 +74,23 @@ fun ContactAvatar(
   name: String?,
   photoUri: String?,
   size: Dp = 44.dp,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  customPhoto: ContactPhotoCustomization? = null,
+  showPhoto: Boolean = true
 ) {
   val sonic = LocalSonicColors.current
-  val shape = avatarShapeFor(sonic.settings.avatarShape)
+  val effectiveShapeOption = customPhoto?.takeIf { it.hasCustomPhoto }?.shape ?: sonic.settings.avatarShape
+  val effectiveRadiusDp = customPhoto?.cornerRadiusDp ?: 14
+  val shape = avatarShapeFor(effectiveShapeOption, effectiveRadiusDp)
   val initials = remember(name) {
     name?.trim()?.split(Regex("\\s+"))?.filter { it.isNotEmpty() }
       ?.take(2)?.joinToString("") { it.first().uppercase() }?.ifEmpty { "?" } ?: "?"
   }
-  val showPhoto = !photoUri.isNullOrBlank() && !sonic.settings.lowRamMode
+  val customFile = remember(customPhoto?.customPhotoPath) {
+    customPhoto?.customPhotoPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+  }
+  val showCustom = showPhoto && customFile != null
+  val showSystem = showPhoto && !showCustom && !photoUri.isNullOrBlank() && !sonic.settings.lowRamMode
 
   Box(
     modifier = modifier
@@ -89,7 +100,21 @@ fun ContactAvatar(
       .border(1.dp, sonic.dividerSubtle, shape),
     contentAlignment = Alignment.Center
   ) {
-    if (showPhoto) {
+    if (showCustom && customPhoto != null) {
+      AsyncImage(
+        model = customFile,
+        contentDescription = name ?: "Custom contact photo",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+          .matchParentSize()
+          .graphicsLayer {
+            scaleX = customPhoto.zoom.coerceIn(0.6f, 3.0f)
+            scaleY = customPhoto.zoom.coerceIn(0.6f, 3.0f)
+            translationX = customPhoto.offsetX
+            translationY = customPhoto.offsetY
+          }
+      )
+    } else if (showSystem) {
       AsyncImage(
         model = photoUri,
         contentDescription = name ?: "Contact photo",

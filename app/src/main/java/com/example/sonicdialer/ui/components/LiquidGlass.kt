@@ -164,8 +164,11 @@ fun LiquidGlassSurface(
 
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val disableMotion = sonic.settings.lowRamMode ||
+    sonic.settings.perfReduceMotion ||
+    (sonic.settings.gameModeEnabled && sonic.settings.gameModePauseHeavyAnimations)
   val scale by animateFloatAsState(
-    targetValue = if (pressed && onClick != null && !sonic.settings.lowRamMode) 0.97f else 1.0f,
+    targetValue = if (pressed && onClick != null && !disableMotion) 0.97f else 1.0f,
     animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
     label = "glass_press_scale"
   )
@@ -210,7 +213,7 @@ fun LiquidGlassSurface(
     colors = listOf(
       Color.White.copy(alpha = if (cfg.isDark) 0.11f * specularAlpha else 0.34f * specularAlpha),
       Color.Transparent,
-      resolvedAccent.copy(alpha = if (cfg.glassEnabled) 0.06f else 0f)
+      resolvedAccent.copy(alpha = if (cfg.glassEnabled && !(sonic.settings.gameModeEnabled && sonic.settings.gameModeDisableGlassBlur)) 0.06f else 0f)
     )
   )
 
@@ -238,6 +241,8 @@ fun ThemeBackgroundImageLayer(
 ) {
   if (transform == null || !transform.hasImage) return
   if (!ThemeAssetStorage.fileExists(transform.imagePath)) return
+  val sonic = LocalSonicColors.current
+  val disableBlur = lowRamMode || (sonic.settings.gameModeEnabled && sonic.settings.gameModeDisableGlassBlur)
 
   val contentScale = when (transform.fitMode) {
     ImageFitMode.FILL -> ContentScale.Crop
@@ -261,7 +266,7 @@ fun ThemeBackgroundImageLayer(
     )
   }
 
-  val blurPx = if (!lowRamMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && transform.blurDp > 0.5f) {
+  val blurPx = if (!disableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && transform.blurDp > 0.5f) {
     transform.blurDp.coerceIn(0f, 25f) * 2.5f
   } else {
     0f

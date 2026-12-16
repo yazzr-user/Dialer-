@@ -6,7 +6,121 @@ import org.json.JSONObject
 enum class DialpadShapeStyle(val label: String) {
   CIRCLE("Circle"),
   SQUIRCLE("Rounded Square"),
-  PILL("Soft Pill")
+  PILL("Soft Pill"),
+  OVAL("Oval"),
+  CUSTOM("Custom Radius")
+}
+
+enum class ButtonContentPosition(val label: String) {
+  CENTER("Center"),
+  START("Start"),
+  TOP("Top"),
+  END("End"),
+  BOTTOM("Bottom")
+}
+
+enum class CallScreenSlot(val label: String, val targetScreen: ThemeTargetScreen) {
+  INCOMING_LOCKED("Incoming (Locked Screen)", ThemeTargetScreen.INCOMING_CALL),
+  INCOMING_UNLOCKED("Incoming (Unlocked Screen)", ThemeTargetScreen.INCOMING_CALL),
+  OUTGOING_CALL("Outgoing Call", ThemeTargetScreen.OUTGOING_CALL),
+  ACTIVE_CALL("Ongoing / Active Call", ThemeTargetScreen.ACTIVE_CALL)
+}
+
+enum class CallWindowStyle(val label: String) {
+  FULL_SCREEN("Full Screen"),
+  FLOATING_WINDOW("Floating Card"),
+  COMPACT_PILL("Compact Pill"),
+  NOTIFICATION_STYLE("Notification Banner")
+}
+
+enum class CallWindowVerticalPos(val label: String) {
+  TOP("Top"),
+  CENTER("Center"),
+  BOTTOM("Bottom"),
+  CUSTOM("Custom Offset")
+}
+
+data class CallScreenLayoutConfig(
+  val slot: CallScreenSlot = CallScreenSlot.INCOMING_UNLOCKED,
+  val windowStyle: CallWindowStyle = CallWindowStyle.FULL_SCREEN,
+  val widthFraction: Float = 0.94f,
+  val heightDp: Int = 0, // 0 = wrap content / full
+  val verticalPos: CallWindowVerticalPos = CallWindowVerticalPos.CENTER,
+  val offsetXDp: Float = 0f,
+  val offsetYDp: Float = 0f,
+  val marginDp: Int = 14,
+  val cornerRadiusDp: Int = 28,
+  val bgAlpha: Float = 0.90f,
+  val blurDp: Float = 16f,
+  val showCallerPhoto: Boolean = true,
+  val showCallerName: Boolean = true,
+  val showCallerNumber: Boolean = true,
+  val showCallStatus: Boolean = true,
+  val showExtraInfo: Boolean = true,
+  val showAcceptButton: Boolean = true,
+  val showDeclineButton: Boolean = true,
+  val nameColorArgb: Long? = null,
+  val nameSizeSp: Float = 26f,
+  val nameBold: Boolean = true,
+  val numberColorArgb: Long? = null,
+  val numberSizeSp: Float = 15f,
+  val numberBold: Boolean = false,
+  val statusColorArgb: Long? = null,
+  val statusSizeSp: Float = 13f,
+  val statusBold: Boolean = true,
+  val buttonRowSpacingDp: Int = 24
+) {
+  companion object {
+    fun defaultFor(slot: CallScreenSlot): CallScreenLayoutConfig = when (slot) {
+      CallScreenSlot.INCOMING_LOCKED -> CallScreenLayoutConfig(
+        slot = slot,
+        windowStyle = CallWindowStyle.FULL_SCREEN,
+        verticalPos = CallWindowVerticalPos.CENTER,
+        marginDp = 0,
+        cornerRadiusDp = 0,
+        bgAlpha = 0.98f
+      )
+      CallScreenSlot.INCOMING_UNLOCKED -> CallScreenLayoutConfig(
+        slot = slot,
+        windowStyle = CallWindowStyle.FULL_SCREEN,
+        verticalPos = CallWindowVerticalPos.CENTER,
+        marginDp = 14,
+        cornerRadiusDp = 28
+      )
+      CallScreenSlot.OUTGOING_CALL -> CallScreenLayoutConfig(
+        slot = slot,
+        windowStyle = CallWindowStyle.FULL_SCREEN,
+        verticalPos = CallWindowVerticalPos.CENTER
+      )
+      CallScreenSlot.ACTIVE_CALL -> CallScreenLayoutConfig(
+        slot = slot,
+        windowStyle = CallWindowStyle.FULL_SCREEN,
+        verticalPos = CallWindowVerticalPos.CENTER
+      )
+    }
+
+    fun sanitize(raw: CallScreenLayoutConfig): CallScreenLayoutConfig {
+      val clampedStyle = if (raw.slot == CallScreenSlot.INCOMING_LOCKED) {
+        // Android lockscreen calls render inside full-screen lockscreen window; disallow detached floating window there
+        CallWindowStyle.FULL_SCREEN
+      } else raw.windowStyle
+      return raw.copy(
+        windowStyle = clampedStyle,
+        widthFraction = raw.widthFraction.coerceIn(0.65f, 1.0f),
+        heightDp = if (raw.heightDp <= 0) 0 else raw.heightDp.coerceIn(140, 720),
+        offsetXDp = raw.offsetXDp.coerceIn(-120f, 120f),
+        offsetYDp = raw.offsetYDp.coerceIn(-240f, 240f),
+        marginDp = raw.marginDp.coerceIn(0, 36),
+        cornerRadiusDp = raw.cornerRadiusDp.coerceIn(0, 44),
+        bgAlpha = raw.bgAlpha.coerceIn(0.25f, 1.0f),
+        blurDp = raw.blurDp.coerceIn(0f, 30f),
+        nameSizeSp = raw.nameSizeSp.coerceIn(16f, 40f),
+        numberSizeSp = raw.numberSizeSp.coerceIn(11f, 24f),
+        statusSizeSp = raw.statusSizeSp.coerceIn(10f, 20f),
+        buttonRowSpacingDp = raw.buttonRowSpacingDp.coerceIn(4, 64)
+      )
+    }
+  }
 }
 
 enum class ThemeTargetScreen(val label: String) {
@@ -76,13 +190,16 @@ data class ButtonStyleConfig(
   val labelText: String = "",
   val iconName: String = "call",
   val widthScale: Float = 1.0f,
+  val widthDp: Int? = null,
   val heightDp: Int = 56,
+  val aspectRatio: Float = 0f, // 0 = unset/free
   val cornerRadiusDp: Int = 28,
   val shape: DialpadShapeStyle = DialpadShapeStyle.PILL,
   val offsetXDp: Float = 0f,
   val offsetYDp: Float = 0f,
   val spacingDp: Int = 12,
   val alpha: Float = 0.94f,
+  val borderWidthDp: Float = 1.5f,
   val bgColorArgb: Long? = null,
   val textColorArgb: Long? = null,
   val borderColorArgb: Long? = null,
@@ -91,6 +208,10 @@ data class ButtonStyleConfig(
   val fontSizeSp: Float = 14f,
   val fontWeightBold: Boolean = true,
   val letterSpacingSp: Float = 0f,
+  val iconVisible: Boolean = true,
+  val iconSizeDp: Int = 22,
+  val iconPosition: ButtonContentPosition = ButtonContentPosition.START,
+  val labelPosition: ButtonContentPosition = ButtonContentPosition.END,
   val pressAnimStyle: ButtonPressAnimStyle = ButtonPressAnimStyle.SPRING_BOUNCE,
   val visible: Boolean = true
 ) {
@@ -99,17 +220,21 @@ data class ButtonStyleConfig(
       id = raw.id.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36).ifBlank { "button" },
       labelText = raw.labelText.take(28),
       iconName = raw.iconName.take(24),
-      widthScale = raw.widthScale.coerceIn(0.6f, 1.8f),
-      heightDp = raw.heightDp.coerceIn(36, 110),
-      cornerRadiusDp = raw.cornerRadiusDp.coerceIn(4, 48),
+      widthScale = raw.widthScale.coerceIn(0.6f, 2.0f),
+      widthDp = raw.widthDp?.coerceIn(48, 280),
+      heightDp = raw.heightDp.coerceIn(48, 160),
+      aspectRatio = if (raw.aspectRatio <= 0f) 0f else raw.aspectRatio.coerceIn(0.5f, 3.0f),
+      cornerRadiusDp = raw.cornerRadiusDp.coerceIn(0, 64),
       offsetXDp = raw.offsetXDp.coerceIn(-160f, 160f),
       offsetYDp = raw.offsetYDp.coerceIn(-240f, 240f),
-      spacingDp = raw.spacingDp.coerceIn(0, 36),
+      spacingDp = raw.spacingDp.coerceIn(0, 40),
       alpha = raw.alpha.coerceIn(0.2f, 1.0f),
+      borderWidthDp = raw.borderWidthDp.coerceIn(0f, 6f),
       bgImage = raw.bgImage?.let { ImageTransformConfig.sanitize(it) },
       shadowDp = raw.shadowDp.coerceIn(0, 24),
       fontSizeSp = raw.fontSizeSp.coerceIn(10f, 24f),
-      letterSpacingSp = raw.letterSpacingSp.coerceIn(-0.5f, 4f)
+      letterSpacingSp = raw.letterSpacingSp.coerceIn(-0.5f, 4f),
+      iconSizeDp = raw.iconSizeDp.coerceIn(12, 42)
     )
   }
 }
@@ -198,9 +323,14 @@ data class SonicThemeConfig(
   val dustbinSizeDp: Int = 56,
   val globalBgImage: ImageTransformConfig? = null,
   val screenOverrides: Map<ThemeTargetScreen, ScreenThemeOverride> = emptyMap(),
-  val version: Int = 2,
+  val callLayouts: Map<CallScreenSlot, CallScreenLayoutConfig> = emptyMap(),
+  val version: Int = 3,
   val sourceLabel: String = "Built-in"
 ) {
+  fun resolveCallLayout(slot: CallScreenSlot): CallScreenLayoutConfig {
+    return callLayouts[slot] ?: CallScreenLayoutConfig.defaultFor(slot)
+  }
+
   fun resolveForScreen(target: ThemeTargetScreen): ResolvedScreenTheme {
     val globalOv = screenOverrides[ThemeTargetScreen.GLOBAL]
     val specific = screenOverrides[target]
@@ -222,13 +352,16 @@ data class SonicThemeConfig(
   }
 
   companion object {
-    const val CURRENT_SCHEMA_VERSION = 2
+    const val CURRENT_SCHEMA_VERSION = 3
 
     fun sanitize(raw: SonicThemeConfig): SonicThemeConfig {
       val safeId = raw.id.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48).ifBlank { "custom_theme" }
       val safeName = raw.name.trim().take(40).ifBlank { "Custom Theme" }
       val cleanOverrides = raw.screenOverrides.entries.associate { (k, v) ->
         k to ScreenThemeOverride.sanitize(v)
+      }
+      val cleanCallLayouts = raw.callLayouts.entries.associate { (k, v) ->
+        k to CallScreenLayoutConfig.sanitize(v.copy(slot = k))
       }
       return raw.copy(
         schemaVersion = CURRENT_SCHEMA_VERSION,
@@ -248,6 +381,7 @@ data class SonicThemeConfig(
         dustbinSizeDp = raw.dustbinSizeDp.coerceIn(44, 84),
         globalBgImage = raw.globalBgImage?.let { ImageTransformConfig.sanitize(it) },
         screenOverrides = cleanOverrides,
+        callLayouts = cleanCallLayouts,
         version = raw.version.coerceAtLeast(1),
         sourceLabel = raw.sourceLabel.trim().take(32).ifBlank { "Custom" }
       )
@@ -631,13 +765,16 @@ object ThemeJsonSerializer {
     put("labelText", btn.labelText)
     put("iconName", btn.iconName)
     put("widthScale", btn.widthScale.toDouble())
+    btn.widthDp?.let { put("widthDp", it) }
     put("heightDp", btn.heightDp)
+    put("aspectRatio", btn.aspectRatio.toDouble())
     put("cornerRadiusDp", btn.cornerRadiusDp)
     put("shape", btn.shape.name)
     put("offsetXDp", btn.offsetXDp.toDouble())
     put("offsetYDp", btn.offsetYDp.toDouble())
     put("spacingDp", btn.spacingDp)
     put("alpha", btn.alpha.toDouble())
+    put("borderWidthDp", btn.borderWidthDp.toDouble())
     btn.bgColorArgb?.let { put("bgColor", argbToHex(it)) }
     btn.textColorArgb?.let { put("textColor", argbToHex(it)) }
     btn.borderColorArgb?.let { put("borderColor", argbToHex(it)) }
@@ -646,6 +783,10 @@ object ThemeJsonSerializer {
     put("fontSizeSp", btn.fontSizeSp.toDouble())
     put("fontWeightBold", btn.fontWeightBold)
     put("letterSpacingSp", btn.letterSpacingSp.toDouble())
+    put("iconVisible", btn.iconVisible)
+    put("iconSizeDp", btn.iconSizeDp)
+    put("iconPosition", btn.iconPosition.name)
+    put("labelPosition", btn.labelPosition.name)
     put("pressAnimStyle", btn.pressAnimStyle.name)
     put("visible", btn.visible)
   }
@@ -657,19 +798,28 @@ object ThemeJsonSerializer {
     val pressAnim = runCatching {
       ButtonPressAnimStyle.valueOf(obj.optString("pressAnimStyle", ButtonPressAnimStyle.SPRING_BOUNCE.name))
     }.getOrDefault(ButtonPressAnimStyle.SPRING_BOUNCE)
+    val iconPos = runCatching {
+      ButtonContentPosition.valueOf(obj.optString("iconPosition", ButtonContentPosition.START.name))
+    }.getOrDefault(ButtonContentPosition.START)
+    val labelPos = runCatching {
+      ButtonContentPosition.valueOf(obj.optString("labelPosition", ButtonContentPosition.END.name))
+    }.getOrDefault(ButtonContentPosition.END)
     return ButtonStyleConfig.sanitize(
       ButtonStyleConfig(
         id = obj.optString("id", key).ifBlank { key },
         labelText = obj.optString("labelText", ""),
         iconName = obj.optString("iconName", "call"),
         widthScale = obj.optDouble("widthScale", 1.0).toFloat(),
+        widthDp = if (obj.has("widthDp")) obj.optInt("widthDp") else null,
         heightDp = obj.optInt("heightDp", 56),
+        aspectRatio = obj.optDouble("aspectRatio", 0.0).toFloat(),
         cornerRadiusDp = obj.optInt("cornerRadiusDp", 28),
         shape = shape,
         offsetXDp = obj.optDouble("offsetXDp", 0.0).toFloat(),
         offsetYDp = obj.optDouble("offsetYDp", 0.0).toFloat(),
         spacingDp = obj.optInt("spacingDp", 12),
         alpha = obj.optDouble("alpha", 0.94).toFloat(),
+        borderWidthDp = obj.optDouble("borderWidthDp", 1.5).toFloat(),
         bgColorArgb = obj.optString("bgColor", "").takeIf { it.isNotBlank() }?.let { parseHexColor(it, 0xFF00C853L) },
         textColorArgb = obj.optString("textColor", "").takeIf { it.isNotBlank() }?.let { parseHexColor(it, 0xFFFFFFFFL) },
         borderColorArgb = obj.optString("borderColor", "").takeIf { it.isNotBlank() }?.let { parseHexColor(it, 0xFFFFFFFFL) },
@@ -678,8 +828,83 @@ object ThemeJsonSerializer {
         fontSizeSp = obj.optDouble("fontSizeSp", 14.0).toFloat(),
         fontWeightBold = obj.optBoolean("fontWeightBold", true),
         letterSpacingSp = obj.optDouble("letterSpacingSp", 0.0).toFloat(),
+        iconVisible = obj.optBoolean("iconVisible", true),
+        iconSizeDp = obj.optInt("iconSizeDp", 22),
+        iconPosition = iconPos,
+        labelPosition = labelPos,
         pressAnimStyle = pressAnim,
         visible = obj.optBoolean("visible", true)
+      )
+    )
+  }
+
+  private fun callLayoutToJson(layout: CallScreenLayoutConfig): JSONObject = JSONObject().apply {
+    put("slot", layout.slot.name)
+    put("windowStyle", layout.windowStyle.name)
+    put("widthFraction", layout.widthFraction.toDouble())
+    put("heightDp", layout.heightDp)
+    put("verticalPos", layout.verticalPos.name)
+    put("offsetXDp", layout.offsetXDp.toDouble())
+    put("offsetYDp", layout.offsetYDp.toDouble())
+    put("marginDp", layout.marginDp)
+    put("cornerRadiusDp", layout.cornerRadiusDp)
+    put("bgAlpha", layout.bgAlpha.toDouble())
+    put("blurDp", layout.blurDp.toDouble())
+    put("showCallerPhoto", layout.showCallerPhoto)
+    put("showCallerName", layout.showCallerName)
+    put("showCallerNumber", layout.showCallerNumber)
+    put("showCallStatus", layout.showCallStatus)
+    put("showExtraInfo", layout.showExtraInfo)
+    put("showAcceptButton", layout.showAcceptButton)
+    put("showDeclineButton", layout.showDeclineButton)
+    layout.nameColorArgb?.let { put("nameColor", argbToHex(it)) }
+    put("nameSizeSp", layout.nameSizeSp.toDouble())
+    put("nameBold", layout.nameBold)
+    layout.numberColorArgb?.let { put("numberColor", argbToHex(it)) }
+    put("numberSizeSp", layout.numberSizeSp.toDouble())
+    put("numberBold", layout.numberBold)
+    layout.statusColorArgb?.let { put("statusColor", argbToHex(it)) }
+    put("statusSizeSp", layout.statusSizeSp.toDouble())
+    put("statusBold", layout.statusBold)
+    put("buttonRowSpacingDp", layout.buttonRowSpacingDp)
+  }
+
+  private fun callLayoutFromJson(slot: CallScreenSlot, obj: JSONObject): CallScreenLayoutConfig {
+    val def = CallScreenLayoutConfig.defaultFor(slot)
+    val style = runCatching { CallWindowStyle.valueOf(obj.optString("windowStyle", def.windowStyle.name)) }
+      .getOrDefault(def.windowStyle)
+    val vpos = runCatching { CallWindowVerticalPos.valueOf(obj.optString("verticalPos", def.verticalPos.name)) }
+      .getOrDefault(def.verticalPos)
+    return CallScreenLayoutConfig.sanitize(
+      CallScreenLayoutConfig(
+        slot = slot,
+        windowStyle = style,
+        widthFraction = obj.optDouble("widthFraction", def.widthFraction.toDouble()).toFloat(),
+        heightDp = obj.optInt("heightDp", def.heightDp),
+        verticalPos = vpos,
+        offsetXDp = obj.optDouble("offsetXDp", def.offsetXDp.toDouble()).toFloat(),
+        offsetYDp = obj.optDouble("offsetYDp", def.offsetYDp.toDouble()).toFloat(),
+        marginDp = obj.optInt("marginDp", def.marginDp),
+        cornerRadiusDp = obj.optInt("cornerRadiusDp", def.cornerRadiusDp),
+        bgAlpha = obj.optDouble("bgAlpha", def.bgAlpha.toDouble()).toFloat(),
+        blurDp = obj.optDouble("blurDp", def.blurDp.toDouble()).toFloat(),
+        showCallerPhoto = obj.optBoolean("showCallerPhoto", true),
+        showCallerName = obj.optBoolean("showCallerName", true),
+        showCallerNumber = obj.optBoolean("showCallerNumber", true),
+        showCallStatus = obj.optBoolean("showCallStatus", true),
+        showExtraInfo = obj.optBoolean("showExtraInfo", true),
+        showAcceptButton = obj.optBoolean("showAcceptButton", true),
+        showDeclineButton = obj.optBoolean("showDeclineButton", true),
+        nameColorArgb = obj.optString("nameColor", "").takeIf { it.isNotBlank() }?.let { parseHexColor(it, 0xFFFFFFFFL) },
+        nameSizeSp = obj.optDouble("nameSizeSp", def.nameSizeSp.toDouble()).toFloat(),
+        nameBold = obj.optBoolean("nameBold", def.nameBold),
+        numberColorArgb = obj.optString("numberColor", "").takeIf { it.isNotBlank() }?.let { parseHexColor(it, 0xFFB0BEC5L) },
+        numberSizeSp = obj.optDouble("numberSizeSp", def.numberSizeSp.toDouble()).toFloat(),
+        numberBold = obj.optBoolean("numberBold", def.numberBold),
+        statusColorArgb = obj.optString("statusColor", "").takeIf { it.isNotBlank() }?.let { parseHexColor(it, 0xFF00C853L) },
+        statusSizeSp = obj.optDouble("statusSizeSp", def.statusSizeSp.toDouble()).toFloat(),
+        statusBold = obj.optBoolean("statusBold", def.statusBold),
+        buttonRowSpacingDp = obj.optInt("buttonRowSpacingDp", def.buttonRowSpacingDp)
       )
     )
   }
@@ -758,6 +983,14 @@ object ThemeJsonSerializer {
         put("screenOverrides", overridesObj)
       }
 
+      if (clean.callLayouts.isNotEmpty()) {
+        val layoutsObj = JSONObject()
+        clean.callLayouts.forEach { (slot, layout) ->
+          layoutsObj.put(slot.name, callLayoutToJson(layout))
+        }
+        put("callLayouts", layoutsObj)
+      }
+
       put("version", clean.version)
       put("sourceLabel", clean.sourceLabel)
     }
@@ -822,6 +1055,18 @@ object ThemeJsonSerializer {
         }
       }
 
+      val callLayoutsMap = LinkedHashMap<CallScreenSlot, CallScreenLayoutConfig>()
+      val layoutsRoot = obj.optJSONObject("callLayouts")
+      if (layoutsRoot != null) {
+        val lKeys = layoutsRoot.keys()
+        while (lKeys.hasNext()) {
+          val k = lKeys.next()
+          val slot = runCatching { CallScreenSlot.valueOf(k) }.getOrNull() ?: continue
+          val lObj = layoutsRoot.optJSONObject(k) ?: continue
+          callLayoutsMap[slot] = callLayoutFromJson(slot, lObj)
+        }
+      }
+
       SonicThemeConfig.sanitize(
         SonicThemeConfig(
           schemaVersion = SonicThemeConfig.CURRENT_SCHEMA_VERSION,
@@ -870,6 +1115,7 @@ object ThemeJsonSerializer {
           dustbinSizeDp = obj.optInt("dustbinSizeDp", defaultTemplate.dustbinSizeDp),
           globalBgImage = imageTransformFromJson(obj.optJSONObject("globalBgImage")),
           screenOverrides = overridesMap,
+          callLayouts = callLayoutsMap,
           version = obj.optInt("version", 1),
           sourceLabel = obj.optString("sourceLabel", "Imported")
         )

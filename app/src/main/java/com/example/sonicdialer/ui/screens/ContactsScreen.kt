@@ -263,7 +263,12 @@ fun ContactsScreen(
                 modifier = Modifier.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp)
+                ContactAvatar(
+                  name = contact.displayName,
+                  photoUri = contact.photoUri,
+                  size = 44.dp,
+                  customPhoto = contact.customPhoto
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
@@ -327,7 +332,12 @@ fun ContactsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          ContactAvatar(name = liveContact.displayName, photoUri = liveContact.photoUri, size = 56.dp)
+          ContactAvatar(
+            name = liveContact.displayName,
+            photoUri = liveContact.photoUri,
+            size = 56.dp,
+            customPhoto = liveContact.customPhoto
+          )
           Spacer(Modifier.width(14.dp))
           Column(modifier = Modifier.weight(1f)) {
             Text(liveContact.displayName, style = MaterialTheme.typography.titleLarge)

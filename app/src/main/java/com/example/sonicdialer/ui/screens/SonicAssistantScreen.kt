@@ -321,7 +321,12 @@ fun SonicAssistantScreen(
                 .padding(vertical = 4.dp),
               verticalAlignment = Alignment.CenterVertically
             ) {
-              ContactAvatar(name = c.displayName, photoUri = c.photoUri, size = 34.dp)
+              ContactAvatar(
+                name = c.displayName,
+                photoUri = c.photoUri,
+                size = 34.dp,
+                customPhoto = c.customPhoto
+              )
               Spacer(Modifier.width(10.dp))
               Column(modifier = Modifier.weight(1f)) {
                 Text(c.displayName, style = MaterialTheme.typography.titleSmall)

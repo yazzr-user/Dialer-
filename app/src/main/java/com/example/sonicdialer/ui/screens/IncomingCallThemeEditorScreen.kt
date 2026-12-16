@@ -277,54 +277,26 @@ fun IncomingCallThemeEditorScreen(
                 "decline_btn", "end_btn" -> Color(activeTheme.declineButtonColorArgb)
                 else -> Color(resolved.surfaceColorArgb)
               }
-              val bgColor = cfg.bgColorArgb?.let { Color(it) } ?: fallbackBg
               val contentColor = cfg.textColorArgb?.let { Color(it) } ?: Color.White
               val iconVec = EDITOR_ICON_CHOICES.firstOrNull { it.first == cfg.iconName }?.second
                 ?: if (btnId == "answer_btn" || btnId == "dial_call_btn") Icons.Default.Call
                 else if (btnId == "mute_btn") Icons.Default.Mic else Icons.Default.CallEnd
-              val btnShape = when (cfg.shape) {
-                DialpadShapeStyle.CIRCLE -> CircleShape
-                DialpadShapeStyle.SQUIRCLE -> RoundedCornerShape(cfg.cornerRadiusDp.dp)
-                DialpadShapeStyle.PILL -> RoundedCornerShape(cfg.cornerRadiusDp.dp)
-              }
 
-              Box(
-                modifier = Modifier
-                  .scale(if (selectedButtonId == btnId) bounceScale else 1f)
-                  .clip(btnShape)
-                  .background(bgColor.copy(alpha = cfg.alpha))
-                  .border(
-                    width = if (selectedButtonId == btnId) 2.dp else 1.dp,
-                    color = cfg.borderColorArgb?.let { Color(it) } ?: Color.White.copy(alpha = 0.45f),
-                    shape = btnShape
-                  )
-                  .clickable {
-                    selectedButtonId = btnId
-                    previewPressed = !previewPressed
-                    previewFeedback = "Previewed \"$fallbackLabel\" (${cfg.pressAnimStyle.label}) — no real call placed"
-                  }
-                  .padding(horizontal = 20.dp, vertical = 14.dp),
-                contentAlignment = Alignment.Center
-              ) {
-                if (cfg.bgImage?.hasImage == true && ThemeAssetStorage.fileExists(cfg.bgImage.imagePath)) {
-                  AsyncImage(
-                    model = File(cfg.bgImage.imagePath),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
-                  )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Icon(iconVec, contentDescription = fallbackLabel, tint = contentColor, modifier = Modifier.size(18.dp))
-                  Text(
-                    text = cfg.labelText.ifBlank { fallbackLabel },
-                    color = contentColor,
-                    fontSize = cfg.fontSizeSp.sp,
-                    letterSpacing = cfg.letterSpacingSp.sp,
-                    fontWeight = if (cfg.fontWeightBold) FontWeight.Bold else FontWeight.Medium
-                  )
-                }
-              }
+              com.example.sonicdialer.ui.components.StyledCallActionButton(
+                config = cfg,
+                fallbackLabel = fallbackLabel,
+                fallbackIcon = iconVec,
+                fallbackBgColor = fallbackBg,
+                fallbackContentColor = contentColor,
+                lowRamMode = sonic.settings.lowRamMode,
+                reduceMotion = sonic.settings.perfReduceMotion,
+                onClick = {
+                  selectedButtonId = btnId
+                  previewPressed = !previewPressed
+                  previewFeedback = "Previewed \"$fallbackLabel\" (${cfg.pressAnimStyle.label}) — no real call placed"
+                },
+                modifier = Modifier.scale(if (selectedButtonId == btnId) bounceScale else 1f)
+              )
             }
           }
         }

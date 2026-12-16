@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     CallNoteSummaryEntity::class,
     AutomationRuleEntity::class
   ],
-  version = 2,
+  version = 3,
   exportSchema = false
 )
 @TypeConverters(SonicTypeConverters::class)
@@ -74,6 +74,17 @@ abstract class SonicDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `contact_preferences` ADD COLUMN `customPhotoPath` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `contact_preferences` ADD COLUMN `customPhotoShape` TEXT NOT NULL DEFAULT 'CIRCLE'")
+        db.execSQL("ALTER TABLE `contact_preferences` ADD COLUMN `customPhotoZoom` REAL NOT NULL DEFAULT 1.0")
+        db.execSQL("ALTER TABLE `contact_preferences` ADD COLUMN `customPhotoOffsetX` REAL NOT NULL DEFAULT 0.0")
+        db.execSQL("ALTER TABLE `contact_preferences` ADD COLUMN `customPhotoOffsetY` REAL NOT NULL DEFAULT 0.0")
+        db.execSQL("ALTER TABLE `contact_preferences` ADD COLUMN `customPhotoCornerRadiusDp` INTEGER NOT NULL DEFAULT 14")
+      }
+    }
+
     fun getInstance(context: Context): SonicDatabase {
       return INSTANCE ?: synchronized(this) {
         INSTANCE ?: Room.databaseBuilder(
@@ -81,7 +92,7 @@ abstract class SonicDatabase : RoomDatabase() {
           SonicDatabase::class.java,
           "sonic_dialer.db"
         )
-          .addMigrations(MIGRATION_1_2)
+          .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
           .build()
           .also { INSTANCE = it }
       }

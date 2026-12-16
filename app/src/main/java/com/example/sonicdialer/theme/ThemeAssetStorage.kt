@@ -16,12 +16,47 @@ import java.io.FileOutputStream
  */
 object ThemeAssetStorage {
   private const val DIR_NAME = "theme_assets"
+  private const val CONTACT_PHOTO_DIR = "contact_photos"
+  private const val ANIM_PACK_DIR = "animation_packs"
+  private const val REMOTE_CACHE_FILE = "remote_themes_cache.json"
   private const val MAX_DIM_PX = 1080
+  private const val CONTACT_MAX_DIM_PX = 512
+
+  data class StorageUsageBreakdown(
+    val themeAssetsBytes: Long = 0L,
+    val contactPhotosBytes: Long = 0L,
+    val remoteThemesCacheBytes: Long = 0L,
+    val animationPacksBytes: Long = 0L,
+    val callRecordingsBytes: Long = 0L
+  ) {
+    val totalManagedBytes: Long
+      get() = themeAssetsBytes + contactPhotosBytes + remoteThemesCacheBytes + animationPacksBytes + callRecordingsBytes
+  }
 
   suspend fun importPickedImage(
     context: Context,
     sourceUri: Uri,
     prefix: String = "bg"
+  ): Result<String> = importDownscaledImage(context, sourceUri, DIR_NAME, prefix, MAX_DIM_PX)
+
+  suspend fun importContactPhoto(
+    context: Context,
+    sourceUri: Uri,
+    contactKey: String
+  ): Result<String> = importDownscaledImage(
+    context,
+    sourceUri,
+    CONTACT_PHOTO_DIR,
+    "contact_$contactKey",
+    CONTACT_MAX_DIM_PX
+  )
+
+  private suspend fun importDownscaledImage(
+    context: Context,
+    sourceUri: Uri,
+    targetDirName: String,
+    prefix: String,
+    maxDimPx: Int
   ): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -33,7 +68,7 @@ object ThemeAssetStorage {
       }
 
       var sample = 1
-      while ((bounds.outWidth / sample) > MAX_DIM_PX || (bounds.outHeight / sample) > MAX_DIM_PX) {
+      while ((bounds.outWidth / sample) > maxDimPx || (bounds.outHeight / sample) > maxDimPx) {
         sample *= 2
       }
       val decodeOpts = BitmapFactory.Options().apply {
@@ -44,8 +79,8 @@ object ThemeAssetStorage {
         BitmapFactory.decodeStream(input, null, decodeOpts)
       } ?: error("Selected image could not be decoded.")
 
-      val dir = File(context.filesDir, DIR_NAME).apply { mkdirs() }
-      val safePrefix = prefix.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24).ifBlank { "asset" }
+      val dir = File(context.filesDir, targetDirName).apply { mkdirs() }
+      val safePrefix = prefix.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(28).ifBlank { "asset" }
       val outFile = File(dir, "${safePrefix}_${System.currentTimeMillis()}.jpg")
       FileOutputStream(outFile).use { fos ->
         decoded.compress(Bitmap.CompressFormat.JPEG, 88, fos)
@@ -57,7 +92,18 @@ object ThemeAssetStorage {
 
   fun fileExists(path: String?): Boolean {
     if (path.isNullOrBlank()) return false
-    return runCatching { File(path).exists() }.getOrDefault(false)
+    return runCatching {
+      val f = File(path)
+      f.exists() && f.length() > 0L
+    }.getOrDefault(false)
+  }
+
+  fun deleteFileIfExists(path: String?) {
+    if (path.isNullOrBlank()) return
+    runCatching {
+      val f = File(path)
+      if (f.exists()) f.delete()
+    }
   }
 
   fun pruneUnusedAssets(context: Context, referencedPaths: Set<String>) {
@@ -71,4 +117,38 @@ object ThemeAssetStorage {
       }
     }
   }
+
+  fun clearRemoteThemeCache(context: Context) {
+    runCatching { File(context.filesDir, REMOTE_CACHE_FILE).delete() }
+  }
+
+  fun clearAllThemeAssets(context: Context) {
+    runCatching { File(context.filesDir, DIR_NAME).deleteRecursively() }
+  }
+
+  fun clearAllContactPhotos(context: Context) {
+    runCatching { File(context.filesDir, CONTACT_PHOTO_DIR).deleteRecursively() }
+  }
+
+  fun clearAnimationCache(context: Context) {
+    runCatching { File(context.filesDir, ANIM_PACK_DIR).deleteRecursively() }
+  }
+
+  fun computeStorageUsage(context: Context): StorageUsageBreakdown {
+    return StorageUsageBreakdown(
+      themeAssetsBytes = dirSize(File(context.filesDir, DIR_NAME)),
+      contactPhotosBytes = dirSize(File(context.filesDir, CONTACT_PHOTO_DIR)),
+      remoteThemesCacheBytes = fileSize(File(context.filesDir, REMOTE_CACHE_FILE)),
+      animationPacksBytes = dirSize(File(context.filesDir, ANIM_PACK_DIR)),
+      callRecordingsBytes = dirSize(File(context.filesDir, "call_recordings")) +
+        dirSize(File(context.getExternalFilesDir(null), "call_recordings"))
+    )
+  }
+
+  private fun dirSize(dir: File?): Long {
+    if (dir == null || !dir.exists()) return 0L
+    return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+  }
+
+  private fun fileSize(file: File): Long = if (file.exists() && file.isFile) file.length() else 0L
 }

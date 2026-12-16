@@ -105,31 +105,50 @@ enum class AiProviderOption(
   val label: String,
   val defaultBaseUrl: String,
   val defaultModel: String,
-  val supportsVision: Boolean
+  val supportsVision: Boolean,
+  val supportsFreeTier: Boolean
 ) {
   GEMINI(
     label = "Google Gemini",
     defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
     defaultModel = "gemini-2.5-flash",
-    supportsVision = true
+    supportsVision = true,
+    supportsFreeTier = true
+  ),
+  GROQ(
+    label = "Groq",
+    defaultBaseUrl = "https://api.groq.com/openai/v1",
+    defaultModel = "llama-3.3-70b-versatile",
+    supportsVision = true,
+    supportsFreeTier = true
   ),
   OPENROUTER(
     label = "OpenRouter",
     defaultBaseUrl = "https://openrouter.ai/api/v1",
-    defaultModel = "google/gemini-2.0-flash-001",
-    supportsVision = true
+    defaultModel = "google/gemini-2.0-flash-exp:free",
+    supportsVision = true,
+    supportsFreeTier = true
+  ),
+  CLOUDFLARE_WORKERS_AI(
+    label = "Cloudflare Workers AI",
+    defaultBaseUrl = "https://api.cloudflare.com/client/v4/accounts",
+    defaultModel = "@cf/meta/llama-3.1-8b-instruct",
+    supportsVision = true,
+    supportsFreeTier = true
   ),
   OPENAI_COMPATIBLE(
     label = "OpenAI-Compatible",
     defaultBaseUrl = "https://api.openai.com/v1",
     defaultModel = "gpt-4o-mini",
-    supportsVision = true
+    supportsVision = true,
+    supportsFreeTier = false
   ),
   CUSTOM(
     label = "Custom Endpoint",
     defaultBaseUrl = "",
     defaultModel = "custom-model",
-    supportsVision = true
+    supportsVision = true,
+    supportsFreeTier = false
   )
 }
 
@@ -257,6 +276,17 @@ enum class CallLogFilter(val label: String) {
   BLOCKED("Blocked")
 }
 
+data class ContactPhotoCustomization(
+  val customPhotoPath: String = "",
+  val shape: AvatarShapeOption = AvatarShapeOption.CIRCLE,
+  val zoom: Float = 1.0f,
+  val offsetX: Float = 0.0f,
+  val offsetY: Float = 0.0f,
+  val cornerRadiusDp: Int = 14
+) {
+  val hasCustomPhoto: Boolean get() = customPhotoPath.isNotBlank()
+}
+
 data class SonicSettings(
   val themeMode: SonicThemeMode = SonicThemeMode.SUPER_AMOLED,
   val accentColorArgb: Long = 0xFF00C853L,
@@ -324,12 +354,37 @@ data class SonicSettings(
   val aiTotalTokensEstimate: Long = 0L,
   val aiDailyRequestLimit: Int = 60,
   val aiPreferredLanguage: AiLanguageOption = AiLanguageOption.AUTO,
+  val aiFreeOnlyMode: Boolean = true,
+  val aiAutoFailoverEnabled: Boolean = true,
+  val aiCloudflareAccountId: String = "",
   val remoteThemeCatalogueUrl: String = "",
+  val remoteAnimationCatalogueUrl: String = "",
+  val storeCacheMaxMb: Int = 32,
   val twoFingerPinchMinimizeEnabled: Boolean = true,
   val longPressCustomizationEnabled: Boolean = true,
   val liquidGlassIntensity: Float = 0.85f,
   val voiceHistoryEnabled: Boolean = true,
-  val voiceTtsFeedbackEnabled: Boolean = false
+  val voiceTtsFeedbackEnabled: Boolean = false,
+  val confirmBeforeExitDialer: Boolean = false,
+  val dialpadSoundEnabled: Boolean = true,
+  val dialpadShowRecentCalls: Boolean = true,
+  val dialpadShowFavouritesStrip: Boolean = true,
+  val showContactPhotosInDialpad: Boolean = true,
+  val showContactPhotosInRecents: Boolean = true,
+  val showContactPhotosInCalls: Boolean = true,
+  val sortContactsByFirstName: Boolean = true,
+  val missedCallNotificationsEnabled: Boolean = true,
+  val notificationShowCallerId: Boolean = true,
+  val notificationPrivacyHideNumberOnLockscreen: Boolean = false,
+  val gameModeEnabled: Boolean = false,
+  val gameModePauseHeavyAnimations: Boolean = true,
+  val gameModePauseBackgroundAi: Boolean = true,
+  val gameModeLowerImageCache: Boolean = true,
+  val gameModeDisableGlassBlur: Boolean = true,
+  val gameModeHideDynamicPillOverlay: Boolean = false,
+  val perfReduceMotion: Boolean = false,
+  val perfDisableShadows: Boolean = false,
+  val perfLimitCallHistoryDepth: Int = 250
 )
 
 data class ContactPhoneEntry(
@@ -344,7 +399,8 @@ data class ContactItem(
   val displayName: String,
   val photoUri: String?,
   val isStarred: Boolean,
-  val phoneNumbers: List<ContactPhoneEntry>
+  val phoneNumbers: List<ContactPhoneEntry>,
+  val customPhoto: ContactPhotoCustomization? = null
 ) {
   val primaryNumber: String
     get() = phoneNumbers.firstOrNull()?.number.orEmpty()
@@ -362,7 +418,8 @@ data class CallLogItem(
   val simSlotIndex: Int?,
   val simDisplayLabel: String?,
   val callerIdSource: CallerIdSource = CallerIdSource.UNKNOWN,
-  val spamStatus: SpamStatus = SpamStatus.UNKNOWN
+  val spamStatus: SpamStatus = SpamStatus.UNKNOWN,
+  val customPhoto: ContactPhotoCustomization? = null
 )
 
 data class SimAccountInfo(
@@ -384,7 +441,8 @@ data class CallerIdentity(
   val reportCount: Int = 0,
   val photoUri: String? = null,
   val externalStatusNote: String? = null,
-  val confidenceScore: Int = 0
+  val confidenceScore: Int = 0,
+  val customPhoto: ContactPhotoCustomization? = null
 )
 
 data class T9MatchResult(

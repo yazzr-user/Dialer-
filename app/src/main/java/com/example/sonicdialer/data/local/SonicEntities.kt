@@ -2,8 +2,10 @@ package com.example.sonicdialer.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.sonicdialer.data.model.AvatarShapeOption
 import com.example.sonicdialer.data.model.BlockRuleType
 import com.example.sonicdialer.data.model.CallerIdSource
+import com.example.sonicdialer.data.model.ContactPhotoCustomization
 import com.example.sonicdialer.data.model.SpamStatus
 
 @Entity(tableName = "blocked_rules")
@@ -62,8 +64,26 @@ data class ContactPreferenceEntity(
   val customRingtoneTitle: String = "",
   val speedDialDigit: Int? = null,
   val autoRecordAllowed: Boolean = false,
-  val vipBypassProtection: Boolean = false
+  val vipBypassProtection: Boolean = false,
+  val customPhotoPath: String = "",
+  val customPhotoShape: String = "CIRCLE",
+  val customPhotoZoom: Float = 1.0f,
+  val customPhotoOffsetX: Float = 0.0f,
+  val customPhotoOffsetY: Float = 0.0f,
+  val customPhotoCornerRadiusDp: Int = 14
 )
+
+fun ContactPreferenceEntity.toPhotoCustomization(): ContactPhotoCustomization? {
+  if (customPhotoPath.isBlank()) return null
+  return ContactPhotoCustomization(
+    customPhotoPath = customPhotoPath,
+    shape = runCatching { AvatarShapeOption.valueOf(customPhotoShape) }.getOrDefault(AvatarShapeOption.CIRCLE),
+    zoom = customPhotoZoom.coerceIn(0.6f, 3.0f),
+    offsetX = customPhotoOffsetX.coerceIn(-300f, 300f),
+    offsetY = customPhotoOffsetY.coerceIn(-300f, 300f),
+    cornerRadiusDp = customPhotoCornerRadiusDp.coerceIn(0, 36)
+  )
+}
 
 @Entity(tableName = "call_reminders")
 data class CallReminderEntity(
