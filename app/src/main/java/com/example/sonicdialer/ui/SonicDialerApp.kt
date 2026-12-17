@@ -81,6 +81,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.sonicdialer.data.model.NavLayoutOption
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.theme.TextElementId
 import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.components.DynamicCallPill
 import com.example.sonicdialer.ui.components.LiquidGlassNavBar
@@ -88,6 +89,7 @@ import com.example.sonicdialer.ui.components.LiquidGlassSurface
 import com.example.sonicdialer.ui.components.LiquidNavItem
 import com.example.sonicdialer.ui.components.PinchGestureMath
 import com.example.sonicdialer.ui.components.PopupDustbinTarget
+import com.example.sonicdialer.ui.components.SonicBrandBadge
 import com.example.sonicdialer.ui.components.ThemeBackgroundImageLayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Animation
@@ -117,12 +119,22 @@ import com.example.sonicdialer.ui.screens.settings.SettingsHubScreen
 import com.example.sonicdialer.ui.screens.settings.SonicShieldSettingsScreen
 import com.example.sonicdialer.ui.screens.settings.StorageDownloadsSettingsScreen
 import com.example.sonicdialer.ui.screens.settings.VoiceAssistantSettingsScreen
+import com.example.sonicdialer.ui.screens.settings.WorkspaceScreen
 import com.example.sonicdialer.ui.screens.stores.AnimationStoreScreen
 import com.example.sonicdialer.ui.screens.stores.OnlineThemeStoreScreen
+import com.example.sonicdialer.ui.screens.stores.ThemeVersionHistoryScreen
+import com.example.sonicdialer.ui.screens.studios.AnimationStudioTimelineScreen
+import com.example.sonicdialer.ui.screens.studios.AppAppearanceStudioScreen
 import com.example.sonicdialer.ui.screens.studios.ButtonStudioScreen
 import com.example.sonicdialer.ui.screens.studios.CallLayoutStudioScreen
 import com.example.sonicdialer.ui.screens.studios.CallStudioMode
 import com.example.sonicdialer.ui.screens.studios.ContactPhotoStudioScreen
+import com.example.sonicdialer.ui.screens.studios.DialPadWallpaperStudioScreen
+import com.example.sonicdialer.ui.screens.studios.FontLibraryScreen
+import com.example.sonicdialer.ui.screens.studios.HomeScreenStudioScreen
+import com.example.sonicdialer.ui.screens.studios.IncomingCallDisplayStudioScreen
+import com.example.sonicdialer.ui.screens.studios.LogoBrandingStudioScreen
+import com.example.sonicdialer.ui.screens.studios.TypographyFontStudioScreen
 import com.example.sonicdialer.ui.viewmodel.DialerViewModel
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.SonicDialerTheme
@@ -162,6 +174,16 @@ object SonicRoutes {
   const val SETTINGS_PRIVACY = "settings_privacy"
   const val SETTINGS_STORAGE = "settings_storage"
   const val SETTINGS_PERFORMANCE = "settings_performance"
+  const val TYPOGRAPHY_STUDIO = "typography_studio"
+  const val FONT_LIBRARY = "font_library"
+  const val DIALPAD_WALLPAPER_STUDIO = "dialpad_wallpaper_studio"
+  const val INCOMING_DISPLAY_STUDIO = "incoming_display_studio"
+  const val APP_APPEARANCE_STUDIO = "app_appearance_studio"
+  const val HOME_SCREEN_STUDIO = "home_screen_studio"
+  const val LOGO_BRANDING_STUDIO = "logo_branding_studio"
+  const val ANIMATION_TIMELINE_STUDIO = "animation_timeline_studio"
+  const val VERSION_HISTORY = "version_history"
+  const val WORKSPACE = "workspace"
 }
 
 private val LIQUID_TABS = listOf(
@@ -199,6 +221,7 @@ fun SonicDialerApp(
   val context = LocalContext.current
   val settings by viewModel.settings.collectAsStateWithLifecycle()
   val activeTheme by viewModel.activeTheme.collectAsStateWithLifecycle()
+  val customFonts by viewModel.customFonts.collectAsStateWithLifecycle()
   val previousTheme by viewModel.previousTheme.collectAsStateWithLifecycle()
   val savedThemes by viewModel.savedThemes.collectAsStateWithLifecycle()
   val canUndoTheme by viewModel.canUndoTheme.collectAsStateWithLifecycle()
@@ -257,6 +280,11 @@ fun SonicDialerApp(
   val animationTargetAssignments by viewModel.animationTargetAssignments.collectAsStateWithLifecycle()
   val animationStoreStatus by viewModel.animationStoreStatus.collectAsStateWithLifecycle()
   val isAnimationStoreLoading by viewModel.isAnimationStoreLoading.collectAsStateWithLifecycle()
+  val versionHistory by viewModel.versionHistory.collectAsStateWithLifecycle()
+  val marketplacePackages by viewModel.marketplacePackages.collectAsStateWithLifecycle()
+  val marketplaceProgress by viewModel.marketplaceProgress.collectAsStateWithLifecycle()
+  val workspaceRecords by viewModel.workspaceRecords.collectAsStateWithLifecycle()
+  val pendingWorkspaceImportUri by viewModel.pendingWorkspaceImportUri.collectAsStateWithLifecycle()
 
   var dismissDefaultBanner by remember { mutableStateOf(false) }
   var showSplash by remember { mutableStateOf(!skipSplash && requestedRoute == null) }
@@ -313,44 +341,79 @@ fun SonicDialerApp(
     context, Manifest.permission.READ_CALL_LOG
   ) == PackageManager.PERMISSION_GRANTED
 
-  SonicDialerTheme(settings = settings, themeConfig = activeTheme) {
+  SonicDialerTheme(
+    settings = settings,
+    themeConfig = activeTheme,
+    customFonts = customFonts,
+    fontEngine = viewModel.fontEngine
+  ) {
     val sonic = LocalSonicColors.current
+    val appAppearance = activeTheme.appAppearance
+    val branding = appAppearance.logoBranding
+    val homeLayout = appAppearance.homeLayout
 
     if (showSplash) {
       Box(
         modifier = Modifier
           .fillMaxSize()
-          .background(Color(activeTheme.backgroundColorArgb))
+          .background(Color(sonic.palette.backgroundArgb))
           .testTag("sonic_splash"),
         contentAlignment = Alignment.Center
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Box(
-            modifier = Modifier
-              .size(44.dp)
-              .clip(CircleShape)
-              .background(sonic.callGreen),
-            contentAlignment = Alignment.Center
+        if (branding.showOnSplash) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
           ) {
-            Icon(Icons.Default.Call, contentDescription = null, tint = Color.Black, modifier = Modifier.size(24.dp))
+            SonicBrandBadge(branding = branding, size = 60.dp)
+            Text(
+              text = sonic.transformedText(TextElementId.APP_TITLE, branding.brandTitle),
+              style = sonic.textStyleFor(TextElementId.APP_TITLE, MaterialTheme.typography.headlineSmall),
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onBackground
+            )
+            if (branding.brandTagline.isNotBlank()) {
+              Text(
+                text = branding.brandTagline,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
           }
-          Text(
-            text = "SONIC AI",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-          )
+        } else {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(sonic.callGreen),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(Icons.Default.Call, contentDescription = null, tint = Color.Black, modifier = Modifier.size(24.dp))
+            }
+            Text(
+              text = "SONIC AI",
+              style = sonic.textStyleFor(TextElementId.APP_TITLE, MaterialTheme.typography.headlineSmall),
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onBackground
+            )
+          }
         }
       }
       return@SonicDialerTheme
     }
 
+    val initialTabRoute = remember {
+      homeLayout.defaultOpeningTab.route.let { r ->
+        if (r == "protect") SonicRoutes.SHIELD else r
+      }
+    }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: SonicRoutes.RECENTS
+    val currentRoute = backStackEntry?.destination?.route ?: initialTabRoute
     val isMainTab = currentRoute in MAIN_TAB_ROUTES
     val resolvedCurrentTheme = remember(activeTheme, currentRoute) {
       activeTheme.resolveForScreen(routeToThemeTarget(currentRoute))
@@ -376,7 +439,7 @@ fun SonicDialerApp(
       if (backStackEntry == null) return@LaunchedEffect
       navController.navigate(target) {
         if (target in MAIN_TAB_ROUTES) {
-          popUpTo(SonicRoutes.RECENTS) { saveState = true }
+          popUpTo(navController.graph.startDestinationId) { saveState = true }
           restoreState = true
         }
         launchSingleTop = true
@@ -421,6 +484,13 @@ fun SonicDialerApp(
       }
     } else Modifier
 
+    val effectiveBgTransform = if (isMainTab) {
+      homeLayout.homeBackground ?: resolvedCurrentTheme.bgImage
+    } else {
+      resolvedCurrentTheme.bgImage
+    }
+    val useTopTabsNav = homeLayout.navStyle == "TOP_TABS" || settings.navLayout == NavLayoutOption.COMPACT_TOP_TABS
+
     Box(
       modifier = Modifier
         .fillMaxSize()
@@ -428,7 +498,7 @@ fun SonicDialerApp(
         .then(mainPinchModifier)
     ) {
       ThemeBackgroundImageLayer(
-        transform = resolvedCurrentTheme.bgImage,
+        transform = effectiveBgTransform,
         lowRamMode = settings.lowRamMode
       )
 
@@ -437,13 +507,13 @@ fun SonicDialerApp(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-          if (isMainTab && settings.navLayout == NavLayoutOption.BOTTOM_BAR) {
+          if (isMainTab && !useTopTabsNav) {
             LiquidGlassNavBar(
               items = LIQUID_TABS,
               currentRoute = currentRoute,
               onSelectRoute = { targetRoute ->
                 navController.navigate(targetRoute) {
-                  popUpTo(SonicRoutes.RECENTS) { saveState = true }
+                  popUpTo(navController.graph.startDestinationId) { saveState = true }
                   launchSingleTop = true
                   restoreState = true
                 }
@@ -458,7 +528,7 @@ fun SonicDialerApp(
             .padding(innerPadding),
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
-          if (isMainTab && settings.navLayout == NavLayoutOption.COMPACT_TOP_TABS) {
+          if (isMainTab && useTopTabsNav) {
             val selectedIndex = LIQUID_TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
             TabRow(
               selectedTabIndex = selectedIndex,
@@ -469,13 +539,66 @@ fun SonicDialerApp(
                   selected = currentRoute == tab.route,
                   onClick = {
                     navController.navigate(tab.route) {
-                      popUpTo(SonicRoutes.RECENTS) { saveState = true }
+                      popUpTo(navController.graph.startDestinationId) { saveState = true }
                       launchSingleTop = true
                       restoreState = true
                     }
                   },
                   text = { Text(tab.label, maxLines = 1) }
                 )
+              }
+            }
+          }
+
+          if (isMainTab && branding.showInHeader) {
+            Row(
+              modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .testTag("app_branding_header"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+              ) {
+                SonicBrandBadge(branding = branding, size = 32.dp)
+                Column {
+                  Text(
+                    text = sonic.transformedText(TextElementId.APP_TITLE, branding.brandTitle),
+                    style = sonic.textStyleFor(TextElementId.APP_TITLE, MaterialTheme.typography.titleMedium),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                  )
+                  if (branding.brandTagline.isNotBlank()) {
+                    Text(
+                      text = branding.brandTagline,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1
+                    )
+                  }
+                }
+              }
+              if (homeLayout.showStudioShortcut) {
+                LiquidGlassSurface(
+                  cornerRadius = 50.dp,
+                  accentTint = sonic.callGreen,
+                  onClick = { navController.navigate(SonicRoutes.THEME_STUDIO) { launchSingleTop = true } },
+                  modifier = Modifier.testTag("header_studio_shortcut")
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                  ) {
+                    Icon(Icons.Default.Palette, contentDescription = "Open Studio", tint = Color(sonic.palette.accentArgb), modifier = Modifier.size(15.dp))
+                    Text("Studio", style = MaterialTheme.typography.labelSmall)
+                  }
+                }
               }
             }
           }
@@ -583,7 +706,7 @@ fun SonicDialerApp(
               .widthIn(max = 840.dp)
               .fillMaxWidth()
           ) {
-            NavHost(navController = navController, startDestination = SonicRoutes.RECENTS) {
+            NavHost(navController = navController, startDestination = initialTabRoute) {
               composable(SonicRoutes.DIALER) {
                 DialerScreen(
                   dialedDigits = dialedDigits,
@@ -893,7 +1016,12 @@ fun SonicDialerApp(
                   onImportExternalJson = viewModel::importExternalThemeJson,
                   onDeleteSavedTheme = viewModel::deleteSavedTheme,
                   onClearRemoteCache = viewModel::clearRemoteThemeCache,
-                  onBack = { navController.popBackStack() }
+                  onBack = { navController.popBackStack() },
+                  installedPackages = marketplacePackages,
+                  downloadProgress = marketplaceProgress,
+                  onInstallMarketplaceItem = viewModel::installMarketplaceItem,
+                  onUninstallMarketplacePackage = viewModel::uninstallMarketplacePackage,
+                  onOpenVersionHistory = { navController.navigate(SonicRoutes.VERSION_HISTORY) { launchSingleTop = true } }
                 )
               }
 
@@ -1060,7 +1188,8 @@ fun SonicDialerApp(
                   onUpdateButton = viewModel::updateButtonConfig,
                   onResetScreen = viewModel::resetScreenOverride,
                   onApplyScreenGlobally = viewModel::applyScreenOverrideGlobally,
-                  onBack = { navController.popBackStack() }
+                  onBack = { navController.popBackStack() },
+                  onUpdateTheme = { next -> viewModel.updateThemeWithSummary(next, "Visual Canvas Edited") }
                 )
               }
 
@@ -1147,6 +1276,122 @@ fun SonicDialerApp(
                   onCompleteReminder = viewModel::completeReminder,
                   onDeleteReminder = viewModel::deleteReminder,
                   onCallNumber = { num -> viewModel.placeCall(num) },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.TYPOGRAPHY_STUDIO) {
+                TypographyFontStudioScreen(
+                  activeTheme = activeTheme,
+                  customFonts = customFonts,
+                  fontEngine = viewModel.fontEngine,
+                  onUpdateTheme = viewModel::updateThemeWithSummary,
+                  onOpenFontLibrary = { navController.navigate(SonicRoutes.FONT_LIBRARY) { launchSingleTop = true } },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.FONT_LIBRARY) {
+                FontLibraryScreen(
+                  customFonts = customFonts,
+                  activeTheme = activeTheme,
+                  fontEngine = viewModel.fontEngine,
+                  themeManager = viewModel.themeManager,
+                  onRestoreSystemDefault = {
+                    viewModel.updateThemeWithSummary(
+                      activeTheme.copy(isBuiltIn = false, elementTypography = emptyMap()),
+                      "Restored system default fonts"
+                    )
+                  },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.DIALPAD_WALLPAPER_STUDIO) {
+                DialPadWallpaperStudioScreen(
+                  activeTheme = activeTheme,
+                  customFonts = customFonts,
+                  fontEngine = viewModel.fontEngine,
+                  lowRamMode = settings.lowRamMode,
+                  onUpdateTheme = { next -> viewModel.updateThemeWithSummary(next, "Dial Pad Wallpaper Edited") },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.INCOMING_DISPLAY_STUDIO) {
+                IncomingCallDisplayStudioScreen(
+                  activeTheme = activeTheme,
+                  onUpdateTheme = { next -> viewModel.updateThemeWithSummary(next, "Incoming Display Mode Edited") },
+                  onOpenVisualPositionEditor = {
+                    viewModel.openThemeEditorFor(ThemeTargetScreen.INCOMING_CALL, null, SonicRoutes.VISUAL_EDITOR)
+                  },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.APP_APPEARANCE_STUDIO) {
+                AppAppearanceStudioScreen(
+                  activeTheme = activeTheme,
+                  onUpdateTheme = { next -> viewModel.updateThemeWithSummary(next, "App Appearance Updated") },
+                  onOpenTypographyStudio = { navController.navigate(SonicRoutes.TYPOGRAPHY_STUDIO) { launchSingleTop = true } },
+                  onOpenHomeLayoutStudio = { navController.navigate(SonicRoutes.HOME_SCREEN_STUDIO) { launchSingleTop = true } },
+                  onOpenLogoBrandingStudio = { navController.navigate(SonicRoutes.LOGO_BRANDING_STUDIO) { launchSingleTop = true } },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.HOME_SCREEN_STUDIO) {
+                HomeScreenStudioScreen(
+                  activeTheme = activeTheme,
+                  lowRamMode = settings.lowRamMode,
+                  onUpdateTheme = { next -> viewModel.updateThemeWithSummary(next, "Home Screen Layout Updated") },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.LOGO_BRANDING_STUDIO) {
+                LogoBrandingStudioScreen(
+                  activeTheme = activeTheme,
+                  onUpdateTheme = { next -> viewModel.updateThemeWithSummary(next, "Logo & Branding Updated") },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.ANIMATION_TIMELINE_STUDIO) {
+                AnimationStudioTimelineScreen(
+                  activeTheme = activeTheme,
+                  onUpdateTheme = { next -> viewModel.updateThemeWithSummary(next, "Timeline Animation Updated") },
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.VERSION_HISTORY) {
+                ThemeVersionHistoryScreen(
+                  versions = versionHistory,
+                  onCreateCheckpoint = viewModel::createManualCheckpoint,
+                  onRollbackVersion = viewModel::rollbackToVersion,
+                  onDeleteVersion = viewModel::deleteVersionSnapshot,
+                  onCompareVersions = viewModel::compareVersionSnapshots,
+                  onValidateMissingAssets = viewModel::validateVersionAssets,
+                  onBack = { navController.popBackStack() }
+                )
+              }
+
+              composable(SonicRoutes.WORKSPACE) {
+                WorkspaceScreen(
+                  activeTheme = activeTheme,
+                  workspaces = workspaceRecords,
+                  pendingExternalUri = pendingWorkspaceImportUri,
+                  onConsumePendingExternalUri = viewModel::consumePendingWorkspaceImportUri,
+                  onExportWorkspace = viewModel::exportWorkspaceArchive,
+                  onInspectWorkspaceUri = viewModel::inspectWorkspaceUri,
+                  onInspectWorkspaceFile = viewModel::inspectWorkspaceFile,
+                  onApplyWorkspaceImport = viewModel::applyWorkspaceImport,
+                  onCopyArchiveToUri = viewModel::copyWorkspaceArchiveToUri,
+                  onGetShareUri = viewModel::getWorkspaceShareUri,
+                  onRenameWorkspace = viewModel::renameWorkspaceRecord,
+                  onDuplicateWorkspace = viewModel::duplicateWorkspaceRecord,
+                  onDeleteWorkspace = viewModel::deleteWorkspaceRecord,
                   onBack = { navController.popBackStack() }
                 )
               }

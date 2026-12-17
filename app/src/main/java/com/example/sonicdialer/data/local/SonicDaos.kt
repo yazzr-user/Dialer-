@@ -169,3 +169,96 @@ interface AutomationRuleDao {
   @Query("DELETE FROM automation_rules WHERE id = :id")
   suspend fun deleteById(id: Long)
 }
+
+@Dao
+interface CustomFontDao {
+  @Query("SELECT * FROM custom_fonts ORDER BY isFavorite DESC, importedAtMillis DESC")
+  fun observeAll(): Flow<List<CustomFontEntity>>
+
+  @Query("SELECT * FROM custom_fonts ORDER BY isFavorite DESC, importedAtMillis DESC")
+  suspend fun getAllSync(): List<CustomFontEntity>
+
+  @Query("SELECT * FROM custom_fonts WHERE fontId = :fontId LIMIT 1")
+  suspend fun findById(fontId: String): CustomFontEntity?
+
+  @Query("SELECT * FROM custom_fonts WHERE sha256 = :sha256 LIMIT 1")
+  suspend fun findBySha256(sha256: String): CustomFontEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(font: CustomFontEntity)
+
+  @Query("UPDATE custom_fonts SET displayLabel = :newLabel WHERE fontId = :fontId")
+  suspend fun rename(fontId: String, newLabel: String)
+
+  @Query("UPDATE custom_fonts SET isFavorite = :favorite WHERE fontId = :fontId")
+  suspend fun setFavorite(fontId: String, favorite: Boolean)
+
+  @Query("DELETE FROM custom_fonts WHERE fontId = :fontId")
+  suspend fun deleteById(fontId: String)
+}
+
+@Dao
+interface CustomizationVersionDao {
+  @Query("SELECT * FROM customization_versions ORDER BY versionNumber DESC, id DESC")
+  fun observeAll(): Flow<List<CustomizationVersionEntity>>
+
+  @Query("SELECT * FROM customization_versions ORDER BY versionNumber DESC, id DESC LIMIT :limit")
+  suspend fun getRecent(limit: Int = 50): List<CustomizationVersionEntity>
+
+  @Query("SELECT * FROM customization_versions WHERE id = :id LIMIT 1")
+  suspend fun findById(id: Long): CustomizationVersionEntity?
+
+  @Query("SELECT MAX(versionNumber) FROM customization_versions")
+  suspend fun maxVersionNumber(): Int?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insert(version: CustomizationVersionEntity): Long
+
+  @Query("UPDATE customization_versions SET isActiveSnapshot = 0")
+  suspend fun clearActiveFlags()
+
+  @Query("UPDATE customization_versions SET isActiveSnapshot = 1 WHERE id = :id")
+  suspend fun markActive(id: Long)
+
+  @Query("DELETE FROM customization_versions WHERE id NOT IN (SELECT id FROM customization_versions ORDER BY versionNumber DESC, id DESC LIMIT :keepCount)")
+  suspend fun trimToLimit(keepCount: Int = 40)
+
+  @Query("DELETE FROM customization_versions WHERE id = :id")
+  suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface MarketplacePackageDao {
+  @Query("SELECT * FROM marketplace_packages ORDER BY updatedAtMillis DESC")
+  fun observeAll(): Flow<List<MarketplacePackageEntity>>
+
+  @Query("SELECT * FROM marketplace_packages WHERE packageId = :packageId LIMIT 1")
+  suspend fun findById(packageId: String): MarketplacePackageEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(pkg: MarketplacePackageEntity)
+
+  @Query("UPDATE marketplace_packages SET installState = :state, updatedAtMillis = :updatedAt WHERE packageId = :packageId")
+  suspend fun updateState(packageId: String, state: String, updatedAt: Long = System.currentTimeMillis())
+
+  @Query("DELETE FROM marketplace_packages WHERE packageId = :packageId")
+  suspend fun deleteById(packageId: String)
+}
+
+@Dao
+interface WorkspaceRecordDao {
+  @Query("SELECT * FROM workspace_records ORDER BY createdAtMillis DESC")
+  fun observeAll(): Flow<List<WorkspaceRecordEntity>>
+
+  @Query("SELECT * FROM workspace_records WHERE workspaceId = :id LIMIT 1")
+  suspend fun findById(id: String): WorkspaceRecordEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(record: WorkspaceRecordEntity)
+
+  @Query("UPDATE workspace_records SET title = :newTitle WHERE workspaceId = :id")
+  suspend fun rename(id: String, newTitle: String)
+
+  @Query("DELETE FROM workspace_records WHERE workspaceId = :id")
+  suspend fun deleteById(id: String)
+}

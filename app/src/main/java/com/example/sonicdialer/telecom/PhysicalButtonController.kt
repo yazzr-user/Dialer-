@@ -53,6 +53,7 @@ class PhysicalButtonController(
   private var pendingTapButton: PhysicalButton? = null
   private var tapCount: Int = 0
   private var tapTimeoutToken: Any? = null
+  private var consumedSilenceDownButton: PhysicalButton? = null
 
   private var lastCriticalActionTimeMs: Long = 0L
 
@@ -86,11 +87,45 @@ class PhysicalButtonController(
       else -> return false
     }
 
-    if (!testMode && (!settings.physicalButtonsEnabled || !hasActiveCalls)) {
+    if (!testMode && !hasActiveCalls) {
       return false
     }
 
-    if (!testMode && !hasAnyApplicableAction(button, isIncomingRinging, settings)) {
+    val shouldAutoSilenceRinging = !testMode &&
+      hasActiveCalls &&
+      isIncomingRinging &&
+      settings.silenceRingerOnButtonPress &&
+      (!settings.physicalButtonsEnabled || !hasAnyApplicableAction(button, isIncomingRinging, settings))
+
+    if (shouldAutoSilenceRinging) {
+      return when (action) {
+        KeyEvent.ACTION_DOWN -> {
+          if (repeatCount == 0 && consumedSilenceDownButton != button) {
+            consumedSilenceDownButton = button
+            onActionTriggered(
+              PhysicalButtonEventResult(
+                button = button,
+                pressType = ButtonPressType.SINGLE_PRESS,
+                action = PhysicalButtonAction.SILENCE_RINGER,
+                executed = true,
+                statusMessage = "${button.label} silenced incoming ring & vibration"
+              )
+            )
+          }
+          true
+        }
+        KeyEvent.ACTION_UP -> {
+          val wasConsumed = consumedSilenceDownButton == button
+          if (wasConsumed) {
+            consumedSilenceDownButton = null
+          }
+          true
+        }
+        else -> true
+      }
+    }
+
+    if (!testMode && (!settings.physicalButtonsEnabled || !hasAnyApplicableAction(button, isIncomingRinging, settings))) {
       return false
     }
 
@@ -163,6 +198,7 @@ class PhysicalButtonController(
     pendingTapButton = null
     tapCount = 0
     isLongPressTriggered = false
+    consumedSilenceDownButton = null
   }
 
   private fun flushPendingTaps(
@@ -282,7 +318,8 @@ class PhysicalButtonController(
         PhysicalButtonAction.RESTORE_DEFAULT_BEHAVIOR -> false
         PhysicalButtonAction.ANSWER_CALL,
         PhysicalButtonAction.DECLINE_CALL,
-        PhysicalButtonAction.REJECT_WITH_SMS -> isIncomingRinging
+        PhysicalButtonAction.REJECT_WITH_SMS,
+        PhysicalButtonAction.SILENCE_RINGER -> isIncomingRinging
         PhysicalButtonAction.END_CALL,
         PhysicalButtonAction.TOGGLE_MUTE,
         PhysicalButtonAction.TOGGLE_SPEAKER,

@@ -100,7 +100,8 @@ object CallNotificationHelper {
     simLabel: String?,
     callerIdSubtitle: String?,
     connectTimeMillis: Long = 0L,
-    fullScreenIntentEnabled: Boolean = true
+    fullScreenIntentEnabled: Boolean = true,
+    privacyHideNumber: Boolean = false
   ): Notification {
     ensureChannels(context)
 
@@ -114,7 +115,12 @@ object CallNotificationHelper {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val displayTitle = callerName.ifBlank { phoneNumber.ifBlank { "Unknown Caller" } }
+    val displayTitle = when {
+      callerName.isNotBlank() && callerName != phoneNumber -> callerName
+      privacyHideNumber -> "Incoming Caller"
+      phoneNumber.isNotBlank() -> phoneNumber
+      else -> "Unknown Caller"
+    }
     val person = Person.Builder()
       .setName(displayTitle)
       .build()
@@ -128,11 +134,12 @@ object CallNotificationHelper {
       Call.STATE_ACTIVE -> "Ongoing call"
       else -> "Call in progress"
     }
+    val safeNumber = if (privacyHideNumber) "Hidden number" else phoneNumber
     val subText = listOfNotNull(
       if (!isIncomingRinging) stateLabel else null,
       simLabel,
       callerIdSubtitle
-    ).joinToString(" • ").ifBlank { null }
+    ).joinToString(" • ").ifBlank { safeNumber }
 
     if (isIncomingRinging) {
       val answerIntent = PendingIntent.getBroadcast(

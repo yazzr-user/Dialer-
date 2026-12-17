@@ -79,9 +79,12 @@ import com.example.sonicdialer.data.model.SimAccountInfo
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.T9MatchResult
 import com.example.sonicdialer.telecom.SystemTelephonyHelper
+import com.example.sonicdialer.theme.DialPadWallpaperPlacement
 import com.example.sonicdialer.theme.DialpadShapeStyle
+import com.example.sonicdialer.theme.TextElementId
 import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.components.AddEditContactDialog
+import com.example.sonicdialer.ui.components.ColorContrastMath
 import com.example.sonicdialer.ui.components.ContactAvatar
 import com.example.sonicdialer.ui.components.LiquidGlassSurface
 import com.example.sonicdialer.ui.components.SimSelectionDialog
@@ -199,12 +202,23 @@ fun DialerScreen(
   val resolvedDialPad = remember(sonic.themeConfig) {
     sonic.themeConfig.resolveForScreen(ThemeTargetScreen.DIAL_PAD)
   }
+  val dpDesign = sonic.themeConfig.dialPadDesign
+  val dpWallpaper = dpDesign.wallpaper ?: resolvedDialPad.bgImage
 
   Box(modifier = modifier.fillMaxSize()) {
-    ThemeBackgroundImageLayer(
-      transform = resolvedDialPad.bgImage,
-      lowRamMode = settings.lowRamMode
-    )
+    if (dpWallpaper != null && dpDesign.wallpaperPlacement == DialPadWallpaperPlacement.FULL_SCREEN) {
+      ThemeBackgroundImageLayer(
+        transform = dpWallpaper,
+        lowRamMode = settings.lowRamMode
+      )
+      if (dpDesign.amoledDarken > 0.01f) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = dpDesign.amoledDarken))
+        )
+      }
+    }
     Column(
       modifier = Modifier
         .fillMaxSize()
@@ -574,189 +588,266 @@ fun DialerScreen(
     }
 
     // Numeric Keypad
-    val keyHeight = settings.keypadButtonSize.heightDp.dp
-    val gap = settings.keypadSpacing.gapDp.dp
-    val dialpadShape = when (sonic.themeConfig.dialpadShapeStyle) {
+    val keyHeight = if (dpDesign.keyHeightDp != 66) dpDesign.keyHeightDp.coerceIn(48, 96).dp else settings.keypadButtonSize.heightDp.dp
+    val gap = if (dpDesign.keySpacingDp != 12) dpDesign.keySpacingDp.coerceIn(4, 24).dp else settings.keypadSpacing.gapDp.dp
+    val effectiveKeyShape = if (dpDesign.keyShape != DialpadShapeStyle.CIRCLE) dpDesign.keyShape else sonic.themeConfig.dialpadShapeStyle
+    val dialpadShape = when (effectiveKeyShape) {
       DialpadShapeStyle.CIRCLE -> CircleShape
-      DialpadShapeStyle.SQUIRCLE -> RoundedCornerShape(18.dp)
+      DialpadShapeStyle.SQUIRCLE -> RoundedCornerShape(dpDesign.keyCornerRadiusDp.coerceIn(8, 28).dp)
       DialpadShapeStyle.PILL, DialpadShapeStyle.OVAL -> RoundedCornerShape(50)
-      DialpadShapeStyle.CUSTOM -> RoundedCornerShape(sonic.themeConfig.cornerRadiusDp.dp)
+      DialpadShapeStyle.CUSTOM -> RoundedCornerShape(dpDesign.keyCornerRadiusDp.coerceIn(4, 44).dp)
     }
-    val dialpadButtonBg = Color(sonic.themeConfig.dialpadButtonColorArgb)
-    val dialpadTextColor = Color(sonic.themeConfig.dialpadTextColorArgb)
-    val callBtnOverride = resolvedDialPad.buttons["dial_call_btn"]
-    val callBtnColor = callBtnOverride?.bgColorArgb?.let { Color(it) } ?: sonic.callGreen
-    val callBtnHeight = (callBtnOverride?.heightDp ?: settings.keypadButtonSize.heightDp).dp
+    val dialpadButtonBg = dpDesign.keyBgColorArgb?.let { Color(it) }
+      ?: Color(sonic.themeConfig.dialpadButtonColorArgb)
+    val baseDialpadText = dpDesign.numberColorArgb?.let { Color(it) }
+      ?: Color(sonic.themeConfig.dialpadTextColorArgb)
+    val dialpadTextColor = if (dpDesign.autoContrastText) {
+      ColorContrastMath.ensureContrastTextColor(baseDialpadText, dialpadButtonBg, sonic.themeConfig.isDark)
+    } else baseDialpadText
+    val letterBaseColor = dpDesign.letterColorArgb?.let { Color(it) }
+      ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val dialpadLetterColor = if (dpDesign.autoContrastText) {
+      ColorContrastMath.ensureContrastTextColor(letterBaseColor, dialpadButtonBg, sonic.themeConfig.isDark)
+    } else letterBaseColor
 
-    Column(
+    val dialNumberStyle = sonic.textStyleFor(
+      id = TextElementId.DIALPAD_NUMBERS,
+      base = MaterialTheme.typography.headlineMedium,
+      fallbackFamily = settings.numberFont.toFontFamily(),
+      fallbackColor = dialpadTextColor
+    ).copy(
+      color = dialpadTextColor,
+      fontSize = sonic.themeConfig.resolveTextStyle(TextElementId.DIALPAD_NUMBERS).sizeSp.coerceIn(18f, 34f).sp
+    )
+    val dialLetterStyle = sonic.textStyleFor(
+      id = TextElementId.DIALPAD_LETTERS,
+      base = MaterialTheme.typography.labelSmall,
+      fallbackFamily = settings.contactFont.toFontFamily(),
+      fallbackColor = dialpadLetterColor
+    ).copy(
+      color = dialpadLetterColor,
+      fontSize = sonic.themeConfig.resolveTextStyle(TextElementId.DIALPAD_LETTERS).sizeSp.coerceIn(8f, 15f).sp
+    )
+
+    val callBtnOverride = resolvedDialPad.buttons["dial_call_btn"]
+    val callBtnColor = dpDesign.callBtnColorArgb?.let { Color(it) }
+      ?: callBtnOverride?.bgColorArgb?.let { Color(it) }
+      ?: sonic.callGreen
+    val callBtnIconTint = dpDesign.callBtnIconTintArgb?.let { Color(it) } ?: Color.Black
+    val callBtnShape = when (dpDesign.callBtnShape) {
+      DialpadShapeStyle.CIRCLE -> CircleShape
+      DialpadShapeStyle.SQUIRCLE -> RoundedCornerShape(dpDesign.callBtnCornerRadiusDp.coerceIn(8, 28).dp)
+      DialpadShapeStyle.PILL, DialpadShapeStyle.OVAL -> RoundedCornerShape(50)
+      DialpadShapeStyle.CUSTOM -> RoundedCornerShape(dpDesign.callBtnCornerRadiusDp.coerceIn(4, 44).dp)
+    }
+    val callBtnHeight = (callBtnOverride?.heightDp ?: keyHeight.value.toInt()).coerceIn(48, 96).dp
+    val deleteBtnBg = dpDesign.deleteBtnColorArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val deleteBtnTint = dpDesign.deleteBtnIconTintArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val hasDialpadOnlyBg = dpWallpaper != null && dpDesign.wallpaperPlacement == DialPadWallpaperPlacement.DIALPAD_ONLY
+
+    Box(
       modifier = Modifier
         .widthIn(max = 420.dp)
-        .fillMaxWidth(),
-      verticalArrangement = Arrangement.spacedBy(gap)
+        .fillMaxWidth()
+        .then(
+          if (hasDialpadOnlyBg) {
+            Modifier
+              .clip(RoundedCornerShape(26.dp))
+              .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+          } else Modifier
+        )
     ) {
-      DIAL_KEYS.forEach { row ->
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
-        ) {
-          row.forEach { key ->
-            val speedDigit = key.digit.toIntOrNull()?.takeIf { it in 2..9 }
-            val hasSpeed = speedDigit != null && speedDialMap.containsKey(speedDigit)
-            LiquidGlassSurface(
-              shape = dialpadShape,
-              baseColor = dialpadButtonBg,
-              accentTint = Color(resolvedDialPad.accentColorArgb),
-              glassOpacityOverride = resolvedDialPad.glassOpacity,
-              modifier = Modifier
-                .weight(1f)
-                .height(keyHeight)
-                .combinedClickable(
-                  onClick = {
-                    if (settings.hapticDialPad) {
-                      view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    }
-                    insertAtCursor(key.digit)
-                  },
-                  onLongClick = {
-                    if (settings.hapticDialPad) {
-                      view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    }
-                    when (key.digit) {
-                      "0" -> insertAtCursor("+")
-                      "1" -> SystemTelephonyHelper.callVoicemail(context)
-                      else -> if (speedDigit != null) {
-                        val dialed = onSpeedDial(speedDigit)
-                        if (!dialed && settings.longPressCustomizationEnabled) {
-                          onLongPressCustomize?.invoke(ThemeTargetScreen.DIAL_PAD, null)
-                        }
-                      }
-                    }
-                  }
-                )
-                .testTag("dial_key_${key.digit}")
-            ) {
-              Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-              ) {
-                Text(
-                  text = key.digit,
-                  fontFamily = settings.numberFont.toFontFamily(),
-                  fontSize = 26.sp,
-                  fontWeight = FontWeight.Medium,
-                  color = dialpadTextColor
-                )
-                if (key.digit == "1") {
-                  Icon(
-                    imageVector = Icons.Default.Voicemail,
-                    contentDescription = "Voicemail",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(12.dp)
-                  )
-                } else if (key.letters.isNotEmpty()) {
-                  Text(
-                    text = if (hasSpeed) "• ${key.letters}" else key.letters,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.sp,
-                    color = if (hasSpeed) sonic.callGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                  )
-                }
-              }
-            }
-          }
+      if (hasDialpadOnlyBg) {
+        ThemeBackgroundImageLayer(
+          transform = dpWallpaper,
+          lowRamMode = settings.lowRamMode,
+          modifier = Modifier.matchParentSize()
+        )
+        if (dpDesign.amoledDarken > 0.01f) {
+          Box(
+            modifier = Modifier
+              .matchParentSize()
+              .background(Color.Black.copy(alpha = dpDesign.amoledDarken))
+          )
         }
       }
 
-      // Bottom Call Action Row: Video Call | Emerald Call | Delete / Long-press Clear
-      Row(
+      Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(top = 4.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically
+          .then(if (hasDialpadOnlyBg) Modifier.padding(10.dp) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(gap)
       ) {
-        Box(
-          modifier = Modifier
-            .weight(1f)
-            .height(keyHeight),
-          contentAlignment = Alignment.Center
-        ) {
-          if (dialedDigits.isNotEmpty()) {
-            IconButton(
-              onClick = {
-                onPlaceCall(dialedDigits, null, true) {
-                  simChooserForNumber = dialedDigits to true
+        DIAL_KEYS.forEach { row ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
+          ) {
+            row.forEach { key ->
+              val speedDigit = key.digit.toIntOrNull()?.takeIf { it in 2..9 }
+              val hasSpeed = speedDigit != null && speedDialMap.containsKey(speedDigit)
+              val keyBorderMod = if (dpDesign.keyBorderWidthDp > 0.1f && dpDesign.keyBorderColorArgb != null) {
+                Modifier.border(dpDesign.keyBorderWidthDp.dp, Color(dpDesign.keyBorderColorArgb), dialpadShape)
+              } else Modifier
+              LiquidGlassSurface(
+                shape = dialpadShape,
+                baseColor = dialpadButtonBg,
+                accentTint = Color(resolvedDialPad.accentColorArgb),
+                glassOpacityOverride = (dpDesign.keyAlpha * resolvedDialPad.glassOpacity).coerceIn(0.25f, 1.0f),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(keyHeight)
+                  .then(keyBorderMod)
+                  .combinedClickable(
+                    onClick = {
+                      if (settings.hapticDialPad) {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                      }
+                      insertAtCursor(key.digit)
+                    },
+                    onLongClick = {
+                      if (settings.hapticDialPad) {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                      }
+                      when (key.digit) {
+                        "0" -> insertAtCursor("+")
+                        "1" -> SystemTelephonyHelper.callVoicemail(context)
+                        else -> if (speedDigit != null) {
+                          val dialed = onSpeedDial(speedDigit)
+                          if (!dialed && settings.longPressCustomizationEnabled) {
+                            onLongPressCustomize?.invoke(ThemeTargetScreen.DIAL_PAD, null)
+                          }
+                        }
+                      }
+                    }
+                  )
+                  .testTag("dial_key_${key.digit}")
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxSize(),
+                  verticalArrangement = Arrangement.Center,
+                  horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                  Text(
+                    text = key.digit,
+                    style = dialNumberStyle,
+                    maxLines = 1
+                  )
+                  if (key.digit == "1") {
+                    Icon(
+                      imageVector = Icons.Default.Voicemail,
+                      contentDescription = "Voicemail",
+                      tint = dialpadLetterColor,
+                      modifier = Modifier.size(12.dp)
+                    )
+                  } else if (key.letters.isNotEmpty()) {
+                    Text(
+                      text = sonic.transformedText(
+                        TextElementId.DIALPAD_LETTERS,
+                        if (hasSpeed) "• ${key.letters}" else key.letters
+                      ),
+                      style = dialLetterStyle,
+                      color = if (hasSpeed) sonic.callGreen else dialpadLetterColor,
+                      maxLines = 1
+                    )
+                  }
                 }
-              },
-              modifier = Modifier
-                .size(54.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .testTag("video_call_button")
-            ) {
-              Icon(
-                imageVector = Icons.Default.Videocam,
-                contentDescription = "Video Call",
-                tint = MaterialTheme.colorScheme.onSurface
-              )
-            }
-          }
-        }
-
-        LiquidGlassSurface(
-          shape = CircleShape,
-          baseColor = callBtnColor,
-          accentTint = Color.White,
-          glassOpacityOverride = callBtnOverride?.alpha ?: 0.96f,
-          onClick = {
-            if (dialedDigits.isNotEmpty()) {
-              onPlaceCall(dialedDigits, null, false) {
-                simChooserForNumber = dialedDigits to false
               }
             }
-          },
-          onLongPressCustomize = {
-            onLongPressCustomize?.invoke(ThemeTargetScreen.DIAL_PAD, "dial_call_btn")
-          },
-          modifier = Modifier
-            .weight(1f)
-            .height(callBtnHeight)
-            .testTag("call_button")
-        ) {
-          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = Icons.Default.Call,
-              contentDescription = "Place Call",
-              tint = Color.Black,
-              modifier = Modifier.size(30.dp)
-            )
           }
         }
 
-        Box(
+        // Bottom Call Action Row: Video Call | Emerald Call | Delete / Long-press Clear
+        Row(
           modifier = Modifier
-            .weight(1f)
-            .height(keyHeight),
-          contentAlignment = Alignment.Center
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 12.dp),
+          horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          if (dialedDigits.isNotEmpty()) {
-            Box(
-              modifier = Modifier
-                .size(54.dp)
-                .clip(CircleShape)
-                .combinedClickable(
-                  onClick = deleteAtCursor,
-                  onLongClick = clearAllDigits
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .height(keyHeight),
+            contentAlignment = Alignment.Center
+          ) {
+            if (dialedDigits.isNotEmpty()) {
+              IconButton(
+                onClick = {
+                  onPlaceCall(dialedDigits, null, true) {
+                    simChooserForNumber = dialedDigits to true
+                  }
+                },
+                modifier = Modifier
+                  .size(54.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.surfaceVariant)
+                  .testTag("video_call_button")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Videocam,
+                  contentDescription = "Video Call",
+                  tint = MaterialTheme.colorScheme.onSurface
                 )
-                .testTag("backspace_button"),
-              contentAlignment = Alignment.Center
-            ) {
+              }
+            }
+          }
+
+          LiquidGlassSurface(
+            shape = callBtnShape,
+            baseColor = callBtnColor,
+            accentTint = Color.White,
+            glassOpacityOverride = callBtnOverride?.alpha ?: 0.96f,
+            onClick = {
+              if (dialedDigits.isNotEmpty()) {
+                onPlaceCall(dialedDigits, null, false) {
+                  simChooserForNumber = dialedDigits to false
+                }
+              }
+            },
+            onLongPressCustomize = {
+              onLongPressCustomize?.invoke(ThemeTargetScreen.DIAL_PAD, "dial_call_btn")
+            },
+            modifier = Modifier
+              .weight(1f)
+              .height(callBtnHeight)
+              .testTag("call_button")
+          ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
               Icon(
-                imageVector = Icons.AutoMirrored.Filled.Backspace,
-                contentDescription = "Delete digit (long press to clear)",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                imageVector = Icons.Default.Call,
+                contentDescription = "Place Call",
+                tint = callBtnIconTint,
+                modifier = Modifier.size(30.dp)
               )
+            }
+          }
+
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .height(keyHeight),
+            contentAlignment = Alignment.Center
+          ) {
+            if (dialedDigits.isNotEmpty()) {
+              Box(
+                modifier = Modifier
+                  .size(54.dp)
+                  .clip(CircleShape)
+                  .background(deleteBtnBg)
+                  .combinedClickable(
+                    onClick = deleteAtCursor,
+                    onLongClick = clearAllDigits
+                  )
+                  .testTag("backspace_button"),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.Backspace,
+                  contentDescription = "Delete digit (long press to clear)",
+                  tint = deleteBtnTint
+                )
+              }
             }
           }
         }

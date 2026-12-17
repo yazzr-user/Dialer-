@@ -90,12 +90,15 @@ import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.telecom.CallEntryUi
 import com.example.sonicdialer.telecom.CallSessionState
 import com.example.sonicdialer.telecom.RecordingState
+import com.example.sonicdialer.theme.AnimationEventTarget
 import com.example.sonicdialer.theme.ButtonStyleConfig
 import com.example.sonicdialer.theme.CallScreenLayoutConfig
 import com.example.sonicdialer.theme.CallScreenSlot
 import com.example.sonicdialer.theme.CallWindowStyle
 import com.example.sonicdialer.theme.CallWindowVerticalPos
+import com.example.sonicdialer.theme.IncomingCallDisplayMode
 import com.example.sonicdialer.theme.ResolvedScreenTheme
+import com.example.sonicdialer.theme.TextElementId
 import com.example.sonicdialer.theme.ThemeTargetScreen
 import com.example.sonicdialer.ui.components.CallerIdBadge
 import com.example.sonicdialer.ui.components.ContactAvatar
@@ -106,6 +109,7 @@ import com.example.sonicdialer.ui.components.PinchGestureMath
 import com.example.sonicdialer.ui.components.PopupDustbinTarget
 import com.example.sonicdialer.ui.components.StyledCallActionButton
 import com.example.sonicdialer.ui.components.ThemeBackgroundImageLayer
+import com.example.sonicdialer.ui.components.rememberTimelineAnimationState
 import com.example.sonicdialer.util.PhoneNumberUtils
 import com.example.ui.theme.LocalSonicColors
 import com.example.ui.theme.toFontFamily
@@ -166,6 +170,25 @@ fun InCallScreen(
   val reduceMotion = settings.perfReduceMotion ||
     (settings.gameModeEnabled && settings.gameModePauseHeavyAnimations)
 
+  val incomingPres = themeCfg.incomingPresentation
+  val activeIncomingProfile = remember(incomingPres) {
+    incomingPres.profileFor(incomingPres.activeMode)
+  }
+
+  val timelineEvent = when {
+    isRinging -> AnimationEventTarget.INCOMING_CALL
+    isDialingOrConnecting -> AnimationEventTarget.OUTGOING_CALL
+    else -> AnimationEventTarget.CALL_SCREEN_OPEN
+  }
+  val timelineCfg = remember(themeCfg, timelineEvent) {
+    themeCfg.resolveTimelineAnimation(timelineEvent)
+  }
+  val entrancePose = rememberTimelineAnimationState(
+    config = timelineCfg,
+    enabled = !reduceMotion && !settings.lowRamMode,
+    triggerKey = primary.callId to primary.state
+  )
+
   var isExpanded by remember(
     isRinging,
     forceFullScreen,
@@ -174,16 +197,20 @@ fun InCallScreen(
     settings.callDisplayMode,
     settings.incomingCallLayout,
     settings.ongoingCallLayout,
-    callLayout.windowStyle
+    callLayout.windowStyle,
+    incomingPres.activeMode
   ) {
     mutableStateOf(
       when {
         forceFullScreen || isSelectAccount -> true
         session.uiModeOverride == CallDisplayMode.FULL_SCREEN -> true
         session.uiModeOverride == CallDisplayMode.DYNAMIC_ISLAND -> false
+        isRinging && incomingPres.activeMode == IncomingCallDisplayMode.DYNAMIC_ISLAND -> false
+        isRinging && incomingPres.activeMode == IncomingCallDisplayMode.NOTIFICATION_STYLE -> false
         callLayout.windowStyle == CallWindowStyle.COMPACT_PILL -> false
         settings.callDisplayMode == CallDisplayMode.DYNAMIC_ISLAND -> false
-        isRinging -> settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN
+        isRinging -> settings.incomingCallLayout == IncomingCallLayout.FULL_SCREEN &&
+          incomingPres.activeMode == IncomingCallDisplayMode.FULL_SCREEN
         isDialingOrConnecting -> true
         else -> settings.ongoingCallLayout == OngoingCallLayout.EXPANDED_CARD ||
           settings.ongoingCallLayout == OngoingCallLayout.CLASSIC_GRID
@@ -276,7 +303,19 @@ fun InCallScreen(
   var isDraggingPill by remember { mutableStateOf(false) }
   var isOverDustbin by remember { mutableStateOf(false) }
 
-  Box(modifier = modifier.fillMaxSize().then(pinchModifier)) {
+  Box(
+    modifier = modifier
+      .fillMaxSize()
+      .then(pinchModifier)
+      .graphicsLayer {
+        translationX = entrancePose.offsetXDp.dp.toPx()
+        translationY = entrancePose.offsetYDp.dp.toPx()
+        scaleX = entrancePose.scaleX
+        scaleY = entrancePose.scaleY
+        rotationZ = entrancePose.rotationDeg
+        alpha = entrancePose.alpha
+      }
+  ) {
     if (showTapSwallowBackdrop) {
       Box(
         modifier = Modifier
@@ -354,6 +393,21 @@ fun InCallScreen(
             )
           }
           !isExpanded -> {
+            val isIncomingNotificationStyle = isRinging &&
+              incomingPres.activeMode == IncomingCallDisplayMode.NOTIFICATION_STYLE
+            val compactAlign = when {
+              isRinging && incomingPres.activeMode != IncomingCallDisplayMode.FULL_SCREEN -> Alignment.TopCenter
+              callLayout.verticalPos == CallWindowVerticalPos.CENTER -> Alignment.Center
+              callLayout.verticalPos == CallWindowVerticalPos.BOTTOM -> Alignment.BottomCenter
+              else -> Alignment.TopCenter
+            }
+            val compactOffsetX = if (isRinging) 0.dp else callLayout.offsetXDp.dp
+            val compactOffsetY = if (isRinging) activeIncomingProfile.topOffsetDp.dp else callLayout.offsetYDp.dp
+            val compactWidthFraction = if (isRinging) {
+              activeIncomingProfile.widthFraction.coerceIn(0.68f, 1.0f)
+            } else {
+              callLayout.widthFraction.coerceIn(0.75f, 1.0f)
+            }
             CompactGameCallCard(
               primary = primary,
               session = session,
@@ -361,6 +415,8 @@ fun InCallScreen(
               settings = settings,
               resolvedTheme = resolvedCallTheme,
               callLayout = callLayout,
+              incomingProfile = if (isRinging) activeIncomingProfile else null,
+              isNotificationBanner = isIncomingNotificationStyle,
               reduceMotion = reduceMotion,
               onAnswer = onAnswer,
               onDecline = { onDecline(null) },
@@ -377,15 +433,9 @@ fun InCallScreen(
               },
               onReturnToGame = onReturnToGame,
               modifier = Modifier
-                .align(
-                  when (callLayout.verticalPos) {
-                    CallWindowVerticalPos.CENTER -> Alignment.Center
-                    CallWindowVerticalPos.BOTTOM -> Alignment.BottomCenter
-                    else -> Alignment.TopCenter
-                  }
-                )
-                .offset { IntOffset(callLayout.offsetXDp.dp.roundToPx(), callLayout.offsetYDp.dp.roundToPx()) }
-                .fillMaxWidth(callLayout.widthFraction.coerceIn(0.75f, 1.0f))
+                .align(compactAlign)
+                .offset { IntOffset(compactOffsetX.roundToPx(), compactOffsetY.roundToPx()) }
+                .fillMaxWidth(compactWidthFraction)
                 .widthIn(max = 520.dp)
             )
           }
@@ -452,6 +502,7 @@ fun InCallScreen(
                 settings = settings,
                 resolvedTheme = resolvedCallTheme,
                 callLayout = callLayout,
+                incomingProfile = if (isRinging) incomingPres.fullScreen else null,
                 reduceMotion = reduceMotion,
                 availableSims = availableSims,
                 forceFullScreen = forceFullScreen,
@@ -710,6 +761,8 @@ private fun CompactGameCallCard(
   settings: SonicSettings,
   resolvedTheme: ResolvedScreenTheme,
   callLayout: CallScreenLayoutConfig,
+  incomingProfile: com.example.sonicdialer.theme.IncomingModeProfile?,
+  isNotificationBanner: Boolean,
   reduceMotion: Boolean,
   onAnswer: () -> Unit,
   onDecline: () -> Unit,
@@ -727,7 +780,31 @@ private fun CompactGameCallCard(
   val sonic = LocalSonicColors.current
   val themeCfg = sonic.themeConfig
   val isRinging = primary.state == Call.STATE_RINGING
-  val cardCorner = callLayout.cornerRadiusDp.coerceIn(14, 34).dp
+  val cardCorner = (incomingProfile?.cornerRadiusDp ?: callLayout.cornerRadiusDp).coerceIn(12, 36).dp
+  val cardBgColor = incomingProfile?.bgColorArgb?.let { Color(it) } ?: Color(themeCfg.dynamicIslandBgArgb)
+  val cardAccent = incomingProfile?.accentColorArgb?.let { Color(it) } ?: Color(resolvedTheme.accentColorArgb)
+  val cardAlpha = (incomingProfile?.bgAlpha ?: callLayout.bgAlpha).coerceIn(0.45f, 0.98f)
+  val showPhoto = callLayout.showCallerPhoto && (incomingProfile?.showCallerPhoto ?: true)
+  val showNumber = callLayout.showCallerNumber &&
+    (incomingProfile?.showCallerNumber ?: true) &&
+    !(incomingProfile?.privacyHideNumber ?: false)
+  val showSim = callLayout.showExtraInfo && (incomingProfile?.showSimBadge ?: true)
+  val showSpam = callLayout.showExtraInfo && (incomingProfile?.showSpamBadge ?: true)
+  val showQuickSms = incomingProfile?.showQuickSms ?: true
+  val compactOnly = incomingProfile?.compactActionsOnly ?: false
+
+  val nameStyle = sonic.textStyleFor(
+    TextElementId.CALLER_NAME,
+    MaterialTheme.typography.titleMedium,
+    settings.contactFont.toFontFamily(),
+    callLayout.nameColorArgb?.let { Color(it) } ?: Color.White
+  )
+  val statusStyle = sonic.textStyleFor(
+    TextElementId.CALL_STATUS,
+    MaterialTheme.typography.labelSmall,
+    settings.numberFont.toFontFamily(),
+    callLayout.numberColorArgb?.let { Color(it) } ?: Color(0xFFB4BCC8)
+  )
 
   val answerBtnCfg = resolvedTheme.buttons["answer_btn"]
   val declineBtnCfg = resolvedTheme.buttons["decline_btn"]
@@ -736,61 +813,67 @@ private fun CompactGameCallCard(
 
   LiquidGlassSurface(
     shape = RoundedCornerShape(cardCorner),
-    baseColor = Color(themeCfg.dynamicIslandBgArgb),
-    accentTint = Color(resolvedTheme.accentColorArgb),
-    glassOpacityOverride = callLayout.bgAlpha.coerceIn(0.45f, 0.98f),
+    baseColor = cardBgColor,
+    accentTint = cardAccent,
+    glassOpacityOverride = cardAlpha,
     modifier = modifier
       .fillMaxWidth()
-      .testTag("compact_game_call_card")
+      .testTag(if (isNotificationBanner) "incoming_notification_banner" else "compact_game_call_card")
   ) {
     Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
+      modifier = Modifier.padding((incomingProfile?.paddingDp ?: 16).dp),
+      verticalArrangement = Arrangement.spacedBy(if (isNotificationBanner) 8.dp else 12.dp)
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        if (callLayout.showCallerPhoto) {
+        if (showPhoto) {
           ContactAvatar(
             name = primary.identity.displayName ?: primary.number,
             photoUri = primary.identity.photoUri,
             customPhoto = primary.identity.customPhoto,
             showPhoto = settings.showContactPhotosInCalls,
-            size = 48.dp
+            size = if (isNotificationBanner) 42.dp else 48.dp
           )
           Spacer(Modifier.width(12.dp))
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           if (callLayout.showCallerName) {
+            val rawCallerLabel = when {
+              !primary.identity.displayName.isNullOrBlank() -> primary.identity.displayName
+              incomingProfile?.privacyHideNumber == true -> "Private Caller"
+              else -> primary.number
+            }
             Text(
-              text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
-              style = MaterialTheme.typography.titleMedium,
-              color = callLayout.nameColorArgb?.let { Color(it) } ?: Color.White,
-              fontFamily = settings.contactFont.toFontFamily(),
+              text = sonic.transformedText(TextElementId.CALLER_NAME, rawCallerLabel),
+              style = nameStyle,
               fontWeight = if (callLayout.nameBold) FontWeight.Bold else FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
           }
-          if (callLayout.showCallStatus || callLayout.showCallerNumber) {
+          if (callLayout.showCallStatus || showNumber) {
+            val statusText = if (isRinging) {
+              sonic.transformedText(TextElementId.INCOMING_LABEL, callStateLabel(primary.state, session.activeDurationSeconds))
+            } else {
+              callStateLabel(primary.state, session.activeDurationSeconds)
+            }
             Text(
               text = buildString {
-                if (callLayout.showCallStatus) append(callStateLabel(primary.state, session.activeDurationSeconds))
-                if (callLayout.showExtraInfo) primary.simLabel?.let {
+                if (callLayout.showCallStatus) append(statusText)
+                if (showSim) primary.simLabel?.let {
                   if (isNotEmpty()) append(" • ")
                   append(it)
                 }
-                if (callLayout.showCallerNumber && !primary.identity.displayName.isNullOrBlank()) {
+                if (showNumber && !primary.identity.displayName.isNullOrBlank()) {
                   if (isNotEmpty()) append(" • ")
                   append(primary.number)
                 }
               },
-              style = MaterialTheme.typography.labelSmall,
-              color = callLayout.numberColorArgb?.let { Color(it) } ?: Color(0xFFB4BCC8),
-              fontFamily = settings.numberFont.toFontFamily(),
+              style = statusStyle,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
           }
-          if (callLayout.showExtraInfo) {
+          if (showSpam) {
             CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
           }
         }
@@ -800,20 +883,24 @@ private fun CompactGameCallCard(
       }
 
       if (isRinging) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          TextButton(onClick = onSilence) {
-            Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(if (session.isRingerSilenced) "Silenced" else "Silence")
-          }
-          TextButton(onClick = onOpenSmsReply) {
-            Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Reply SMS")
+        if (!compactOnly) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            TextButton(onClick = onSilence) {
+              Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text(if (session.isRingerSilenced) "Silenced" else "Silence")
+            }
+            if (showQuickSms) {
+              TextButton(onClick = onOpenSmsReply) {
+                Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Reply SMS")
+              }
+            }
           }
         }
 
@@ -900,6 +987,7 @@ private fun FullScreenCallLayout(
   settings: SonicSettings,
   resolvedTheme: ResolvedScreenTheme,
   callLayout: CallScreenLayoutConfig,
+  incomingProfile: com.example.sonicdialer.theme.IncomingModeProfile?,
   reduceMotion: Boolean,
   availableSims: List<SimAccountInfo>,
   forceFullScreen: Boolean,
@@ -932,6 +1020,30 @@ private fun FullScreenCallLayout(
   val isRinging = primary.state == Call.STATE_RINGING
   val isSelectAccount = primary.state == Call.STATE_SELECT_PHONE_ACCOUNT
   val primaryTextColor = if (sonic.themeConfig.isDark) Color.White else MaterialTheme.colorScheme.onBackground
+  val showPhoto = callLayout.showCallerPhoto && (incomingProfile?.showCallerPhoto ?: true)
+  val showNumber = callLayout.showCallerNumber &&
+    (incomingProfile?.showCallerNumber ?: true) &&
+    !(incomingProfile?.privacyHideNumber ?: false)
+  val showSim = callLayout.showExtraInfo && (incomingProfile?.showSimBadge ?: true)
+  val showSpam = callLayout.showExtraInfo && (incomingProfile?.showSpamBadge ?: true)
+  val callerNameStyle = sonic.textStyleFor(
+    TextElementId.CALLER_NAME,
+    MaterialTheme.typography.headlineMedium,
+    settings.contactFont.toFontFamily(),
+    callLayout.nameColorArgb?.let { Color(it) } ?: primaryTextColor
+  )
+  val callerNumberStyle = sonic.textStyleFor(
+    TextElementId.CALLER_NUMBER,
+    MaterialTheme.typography.titleMedium,
+    settings.numberFont.toFontFamily(),
+    callLayout.numberColorArgb?.let { Color(it) } ?: Color(0xFFA6B0BE)
+  )
+  val callStatusStyle = sonic.textStyleFor(
+    if (isRinging) TextElementId.INCOMING_LABEL else TextElementId.CALL_STATUS,
+    MaterialTheme.typography.titleMedium,
+    settings.numberFont.toFontFamily(),
+    callLayout.statusColorArgb?.let { Color(it) } ?: Color(resolvedTheme.accentColorArgb)
+  )
 
   val answerBtnCfg = resolvedTheme.buttons["answer_btn"]
   val declineBtnCfg = resolvedTheme.buttons["decline_btn"]
@@ -958,7 +1070,7 @@ private fun FullScreenCallLayout(
       } else {
         Spacer(Modifier.size(48.dp))
       }
-      if (callLayout.showExtraInfo) {
+      if (showSim) {
         primary.simLabel?.let { sim ->
           LiquidGlassSurface(
             cornerRadius = 50.dp,
@@ -990,7 +1102,7 @@ private fun FullScreenCallLayout(
         .then(dragUpModifier),
       horizontalAlignment = Alignment.CenterHorizontally
     ) {
-      if (callLayout.showCallerPhoto) {
+      if (showPhoto) {
         Spacer(Modifier.height(14.dp))
         ContactAvatar(
           name = primary.identity.displayName ?: primary.number,
@@ -1003,39 +1115,39 @@ private fun FullScreenCallLayout(
 
       if (callLayout.showCallerName) {
         Spacer(Modifier.height(14.dp))
+        val rawName = when {
+          !primary.identity.displayName.isNullOrBlank() -> primary.identity.displayName
+          incomingProfile?.privacyHideNumber == true -> "Private Caller"
+          else -> primary.number
+        }
         Text(
-          text = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number,
-          style = MaterialTheme.typography.headlineMedium,
-          fontSize = callLayout.nameSizeSp.sp,
-          fontWeight = if (callLayout.nameBold) FontWeight.Bold else FontWeight.Medium,
-          color = callLayout.nameColorArgb?.let { Color(it) } ?: primaryTextColor,
-          fontFamily = settings.contactFont.toFontFamily()
+          text = sonic.transformedText(TextElementId.CALLER_NAME, rawName),
+          style = callerNameStyle,
+          fontSize = if (sonic.themeConfig.elementTypography.containsKey(TextElementId.CALLER_NAME)) callerNameStyle.fontSize else callLayout.nameSizeSp.sp,
+          fontWeight = if (callLayout.nameBold) FontWeight.Bold else callerNameStyle.fontWeight
         )
       }
-      if (callLayout.showCallerNumber && !primary.identity.displayName.isNullOrBlank()) {
+      if (showNumber && !primary.identity.displayName.isNullOrBlank()) {
         Text(
-          text = primary.number,
-          style = MaterialTheme.typography.titleMedium,
-          fontSize = callLayout.numberSizeSp.sp,
-          fontWeight = if (callLayout.numberBold) FontWeight.SemiBold else FontWeight.Normal,
-          color = callLayout.numberColorArgb?.let { Color(it) } ?: Color(0xFFA6B0BE),
-          fontFamily = settings.numberFont.toFontFamily()
+          text = sonic.transformedText(TextElementId.CALLER_NUMBER, primary.number),
+          style = callerNumberStyle,
+          fontSize = if (sonic.themeConfig.elementTypography.containsKey(TextElementId.CALLER_NUMBER)) callerNumberStyle.fontSize else callLayout.numberSizeSp.sp,
+          fontWeight = if (callLayout.numberBold) FontWeight.SemiBold else callerNumberStyle.fontWeight
         )
       }
 
       if (callLayout.showCallStatus) {
         Spacer(Modifier.height(8.dp))
+        val labelText = callStateLabel(primary.state, session.activeDurationSeconds)
         Text(
-          text = callStateLabel(primary.state, session.activeDurationSeconds),
-          style = MaterialTheme.typography.titleMedium,
-          fontSize = callLayout.statusSizeSp.sp,
-          fontWeight = if (callLayout.statusBold) FontWeight.SemiBold else FontWeight.Normal,
-          color = callLayout.statusColorArgb?.let { Color(it) } ?: Color(resolvedTheme.accentColorArgb),
-          fontFamily = settings.numberFont.toFontFamily()
+          text = if (isRinging) sonic.transformedText(TextElementId.INCOMING_LABEL, labelText) else sonic.transformedText(TextElementId.CALL_STATUS, labelText),
+          style = callStatusStyle,
+          fontSize = if (sonic.themeConfig.elementTypography.containsKey(if (isRinging) TextElementId.INCOMING_LABEL else TextElementId.CALL_STATUS)) callStatusStyle.fontSize else callLayout.statusSizeSp.sp,
+          fontWeight = if (callLayout.statusBold) FontWeight.SemiBold else callStatusStyle.fontWeight
         )
       }
 
-      if (callLayout.showExtraInfo) {
+      if (showSpam) {
         Spacer(Modifier.height(8.dp))
         CallerIdBadge(source = primary.identity.source, spamStatus = primary.identity.spamStatus)
         primary.identity.externalStatusNote?.let { note ->

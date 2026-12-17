@@ -22,7 +22,11 @@ import com.example.sonicdialer.data.local.CallNoteSummaryEntity
 import com.example.sonicdialer.data.local.CallRecordingEntity
 import com.example.sonicdialer.data.local.CallReminderEntity
 import com.example.sonicdialer.data.local.ContactPreferenceEntity
+import com.example.sonicdialer.data.local.CustomFontEntity
+import com.example.sonicdialer.data.local.CustomizationVersionEntity
+import com.example.sonicdialer.data.local.MarketplacePackageEntity
 import com.example.sonicdialer.data.local.SpamReportEntity
+import com.example.sonicdialer.data.local.WorkspaceRecordEntity
 import com.example.sonicdialer.data.local.toPhotoCustomization
 import com.example.sonicdialer.data.model.AiProviderOption
 import com.example.sonicdialer.data.model.AvatarShapeOption
@@ -55,16 +59,24 @@ import com.example.sonicdialer.theme.ButtonStyleConfig
 import com.example.sonicdialer.theme.CallScreenLayoutConfig
 import com.example.sonicdialer.theme.CallScreenSlot
 import com.example.sonicdialer.theme.ExternalThemeJsonConverter
+import com.example.sonicdialer.theme.FontEngine
 import com.example.sonicdialer.theme.ImageTransformConfig
 import com.example.sonicdialer.theme.LocalImagePaletteExtractor
+import com.example.sonicdialer.theme.MarketplaceCatalogItem
 import com.example.sonicdialer.theme.RemoteThemeCatalogueItem
 import com.example.sonicdialer.theme.ScreenThemeOverride
 import com.example.sonicdialer.theme.SonicThemeConfig
 import com.example.sonicdialer.theme.ThemeAssetStorage
+import com.example.sonicdialer.theme.ThemeManager
 import com.example.sonicdialer.theme.ThemeTargetScreen
+import com.example.sonicdialer.theme.VersionDiffItem
 import com.example.sonicdialer.ui.screens.AssistantChatMessage
 import com.example.sonicdialer.ui.screens.PendingAssistantCallConfirmation
 import com.example.sonicdialer.util.PhoneNumberUtils
+import com.example.sonicdialer.workspace.SelectiveMergeOptions
+import com.example.sonicdialer.workspace.WorkspaceImportMode
+import com.example.sonicdialer.workspace.WorkspaceImportPreview
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -185,6 +197,29 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   )
 
   // Dynamic Theme Studio & Remote Catalogue states
+  val fontEngine: FontEngine get() = container.fontEngine
+  val themeManager: ThemeManager get() = container.themeManager
+  val customFonts: StateFlow<List<CustomFontEntity>> = container.fontEngine.observeCustomFonts
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val versionHistory: StateFlow<List<CustomizationVersionEntity>> =
+    container.versionHistoryManager.versions
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val marketplacePackages: StateFlow<List<MarketplacePackageEntity>> =
+    container.marketplaceInstallManager.installedPackages
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val marketplaceProgress: StateFlow<Map<String, Float>> =
+    container.marketplaceInstallManager.downloadProgress
+
+  val workspaceRecords: StateFlow<List<WorkspaceRecordEntity>> =
+    container.workspacePackageManager.savedWorkspaces
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  private val _pendingWorkspaceImportUri = MutableStateFlow<Uri?>(null)
+  val pendingWorkspaceImportUri: StateFlow<Uri?> = _pendingWorkspaceImportUri.asStateFlow()
+
   val activeTheme: StateFlow<SonicThemeConfig> = container.themeManager.activeTheme
   val previousTheme: StateFlow<SonicThemeConfig?> = container.themeManager.previousTheme
   val savedThemes: StateFlow<List<SonicThemeConfig>> = container.themeManager.savedThemes
@@ -888,6 +923,22 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
   fun applyTheme(theme: SonicThemeConfig) = container.themeManager.applyTheme(theme)
 
+  fun updateThemeWithSummary(theme: SonicThemeConfig, reason: String = "Theme customized") {
+    val prev = activeTheme.value
+    container.themeManager.applyTheme(theme)
+    viewModelScope.launch {
+      container.versionHistoryManager.recordVersion(
+        theme = theme,
+        category = "Studio",
+        label = reason.ifBlank { "Studio Edit" }.take(64),
+        previousTheme = prev
+      )
+    }
+    if (reason.isNotBlank()) {
+      _callFeedbackMessage.value = reason
+    }
+  }
+
   fun undoThemeChange() {
     if (!container.themeManager.undoThemeChange()) {
       _callFeedbackMessage.value = "Nothing to undo."
@@ -909,8 +960,167 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
   fun resetThemeToDefault() = container.themeManager.resetToDefault()
 
   fun saveCustomTheme(theme: SonicThemeConfig) {
+    val prev = activeTheme.value
     val saved = container.themeManager.saveCustomTheme(theme, applyImmediately = true)
+    viewModelScope.launch {
+      container.versionHistoryManager.recordVersion(
+        theme = saved,
+        category = if (saved.sourceLabel == "Remixed") "Remix" else "Theme",
+        label = "Applied '${saved.name}'".take(64),
+        previousTheme = prev
+      )
+    }
     _callFeedbackMessage.value = "Saved theme \"${saved.name}\""
+  }
+
+  // --- Version History, Marketplace & Workspace Actions ---
+
+  fun createManualCheckpoint(label: String) {
+    viewModelScope.launch {
+      container.versionHistoryManager.recordVersion(
+        theme = activeTheme.value,
+        category = "Manual",
+        label = label.ifBlank { "Manual Checkpoint" }
+      )
+      _callFeedbackMessage.value = "Saved customization checkpoint."
+    }
+  }
+
+  fun rollbackToVersion(versionId: Long) {
+    viewModelScope.launch {
+      container.versionHistoryManager.rollbackToVersion(versionId, container.themeManager).onSuccess { res ->
+        _callFeedbackMessage.value = res.warningMessage ?: "Rolled back to '${res.restoredTheme.name}'."
+      }.onFailure { err ->
+        _callFeedbackMessage.value = "Rollback failed: ${err.message}"
+      }
+    }
+  }
+
+  fun deleteVersionSnapshot(versionId: Long) {
+    viewModelScope.launch {
+      if (!container.versionHistoryManager.deleteSnapshot(versionId)) {
+        _callFeedbackMessage.value = "Active snapshot cannot be deleted."
+      }
+    }
+  }
+
+  fun compareVersionSnapshots(a: CustomizationVersionEntity, b: CustomizationVersionEntity): List<VersionDiffItem> =
+    container.versionHistoryManager.compareVersions(a, b)
+
+  fun validateVersionAssets(entity: CustomizationVersionEntity): List<String> =
+    container.versionHistoryManager.validateSnapshotAssets(entity)
+
+  fun installMarketplaceItem(item: MarketplaceCatalogItem) {
+    viewModelScope.launch {
+      container.marketplaceInstallManager.installAndApply(
+        item = item,
+        currentTheme = activeTheme.value,
+        themeManager = container.themeManager,
+        versionHistory = container.versionHistoryManager
+      ).onSuccess {
+        _remoteThemeStatus.value = "Installed & applied '${item.title}'."
+        _callFeedbackMessage.value = "Installed '${item.title}'."
+      }.onFailure { err ->
+        _remoteThemeStatus.value = "Install failed: ${err.message}"
+        _callFeedbackMessage.value = "Install failed: ${err.message}"
+      }
+    }
+  }
+
+  fun uninstallMarketplacePackage(packageId: String) {
+    viewModelScope.launch {
+      container.marketplaceInstallManager.uninstallAndRestorePrevious(
+        packageId = packageId,
+        currentTheme = activeTheme.value,
+        themeManager = container.themeManager,
+        versionHistory = container.versionHistoryManager
+      ).onSuccess {
+        _callFeedbackMessage.value = "Uninstalled package and restored prior state."
+      }.onFailure { err ->
+        _callFeedbackMessage.value = "Uninstall failed: ${err.message}"
+      }
+    }
+  }
+
+  fun openWorkspaceImportUri(uri: Uri) {
+    _pendingWorkspaceImportUri.value = uri
+  }
+
+  fun consumePendingWorkspaceImportUri() {
+    _pendingWorkspaceImportUri.value = null
+  }
+
+  suspend fun exportWorkspaceArchive(title: String, wDp: Int, hDp: Int, dpi: Int): Result<WorkspaceRecordEntity> {
+    val res = container.workspacePackageManager.exportWorkspaceArchive(
+      title = title,
+      currentTheme = activeTheme.value,
+      customFonts = customFonts.value,
+      fontEngine = container.fontEngine,
+      installedPackages = marketplacePackages.value,
+      sourceScreenWidthDp = wDp,
+      sourceScreenHeightDp = hDp,
+      sourceDensityDpi = dpi
+    )
+    refreshStorageUsage()
+    return res
+  }
+
+  suspend fun inspectWorkspaceUri(uri: Uri): Result<WorkspaceImportPreview> =
+    container.workspacePackageManager.inspectWorkspaceUri(uri)
+
+  suspend fun inspectWorkspaceFile(file: File): Result<WorkspaceImportPreview> =
+    container.workspacePackageManager.inspectWorkspaceFile(file)
+
+  suspend fun applyWorkspaceImport(
+    preview: WorkspaceImportPreview,
+    mode: WorkspaceImportMode,
+    options: SelectiveMergeOptions,
+    wDp: Int,
+    hDp: Int,
+    dpi: Int
+  ): Result<SonicThemeConfig> {
+    val res = container.workspacePackageManager.applyWorkspaceImport(
+      preview = preview,
+      currentTheme = activeTheme.value,
+      customFonts = customFonts.value,
+      fontEngine = container.fontEngine,
+      installedPackages = marketplacePackages.value,
+      themeManager = container.themeManager,
+      versionHistory = container.versionHistoryManager,
+      mode = mode,
+      options = options,
+      targetScreenWidthDp = wDp,
+      targetScreenHeightDp = hDp,
+      targetDensityDpi = dpi
+    )
+    refreshStorageUsage()
+    return res
+  }
+
+  suspend fun copyWorkspaceArchiveToUri(archivePath: String, destUri: Uri): Result<Unit> =
+    container.workspacePackageManager.copyArchiveToUri(archivePath, destUri)
+
+  fun getWorkspaceShareUri(file: File): Uri =
+    container.workspacePackageManager.getShareUriForArchive(file)
+
+  fun renameWorkspaceRecord(workspaceId: String, newTitle: String) {
+    viewModelScope.launch {
+      container.workspacePackageManager.renameWorkspace(workspaceId, newTitle)
+    }
+  }
+
+  fun duplicateWorkspaceRecord(record: WorkspaceRecordEntity) {
+    viewModelScope.launch {
+      container.workspacePackageManager.duplicateWorkspace(record)
+      refreshStorageUsage()
+    }
+  }
+
+  fun deleteWorkspaceRecord(record: WorkspaceRecordEntity) {
+    viewModelScope.launch {
+      container.workspacePackageManager.deleteWorkspace(record)
+      refreshStorageUsage()
+    }
   }
 
   fun duplicateTheme(theme: SonicThemeConfig) {

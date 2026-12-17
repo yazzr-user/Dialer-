@@ -1,5 +1,8 @@
 package com.example.sonicdialer.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,7 +11,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -18,10 +23,116 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.example.sonicdialer.data.model.AnimationSpeedOption
+import com.example.sonicdialer.theme.AnimationCurveType
 import com.example.sonicdialer.theme.AnimationEffectStyle
+import com.example.sonicdialer.theme.KeyframePoint
+import com.example.sonicdialer.theme.TimelineAnimationConfig
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
+
+data class EvaluatedTimelinePose(
+  val offsetXDp: Float = 0f,
+  val offsetYDp: Float = 0f,
+  val scaleX: Float = 1f,
+  val scaleY: Float = 1f,
+  val rotationDeg: Float = 0f,
+  val alpha: Float = 1f,
+  val cornerRadiusDp: Int = 24
+)
+
+object TimelineKeyframeMath {
+  fun applyCurve(t: Float, curve: AnimationCurveType): Float {
+    val x = t.coerceIn(0f, 1f)
+    return when (curve) {
+      AnimationCurveType.LINEAR -> x
+      AnimationCurveType.EASE_OUT_CUBIC -> {
+        val inv = 1f - x
+        1f - inv * inv * inv
+      }
+      AnimationCurveType.EASE_IN_OUT -> {
+        if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).let { it * it * it } / 2f
+      }
+      AnimationCurveType.SPRING_OVERSHOOT -> {
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val xm1 = x - 1f
+        (1f + c3 * xm1 * xm1 * xm1 + c1 * xm1 * xm1).coerceIn(0f, 1.18f)
+      }
+      AnimationCurveType.SPRING_SOFT -> {
+        val eased = FastOutSlowInEasing.transform(x)
+        eased.coerceIn(0f, 1f)
+      }
+    }
+  }
+
+  fun evaluateAt(config: TimelineAnimationConfig, progress: Float): EvaluatedTimelinePose {
+    val sorted = config.keyframes.sortedBy { it.fraction }
+    if (sorted.isEmpty()) return EvaluatedTimelinePose()
+    if (sorted.size == 1) {
+      val k = sorted.first()
+      return EvaluatedTimelinePose(k.offsetXDp, k.offsetYDp, k.scaleX, k.scaleY, k.rotationDeg, k.alpha, k.cornerRadiusDp)
+    }
+    val curved = applyCurve(progress, config.curve).coerceIn(0f, 1.2f)
+    val clamped = curved.coerceIn(0f, 1f)
+    if (clamped <= sorted.first().fraction) {
+      val k = sorted.first()
+      return EvaluatedTimelinePose(k.offsetXDp, k.offsetYDp, k.scaleX, k.scaleY, k.rotationDeg, k.alpha, k.cornerRadiusDp)
+    }
+    if (clamped >= sorted.last().fraction) {
+      val k = sorted.last()
+      val overshoot = curved - 1f
+      return EvaluatedTimelinePose(
+        offsetXDp = k.offsetXDp,
+        offsetYDp = k.offsetYDp - (overshoot * 12f),
+        scaleX = k.scaleX + overshoot * 0.14f,
+        scaleY = k.scaleY + overshoot * 0.14f,
+        rotationDeg = k.rotationDeg,
+        alpha = k.alpha,
+        cornerRadiusDp = k.cornerRadiusDp
+      )
+    }
+    val upperIdx = sorted.indexOfFirst { it.fraction >= clamped }.coerceAtLeast(1)
+    val a = sorted[upperIdx - 1]
+    val b = sorted[upperIdx]
+    val span = (b.fraction - a.fraction).coerceAtLeast(0.0001f)
+    val localT = ((clamped - a.fraction) / span).coerceIn(0f, 1f)
+    fun lerp(v0: Float, v1: Float) = v0 + (v1 - v0) * localT
+    return EvaluatedTimelinePose(
+      offsetXDp = lerp(a.offsetXDp, b.offsetXDp),
+      offsetYDp = lerp(a.offsetYDp, b.offsetYDp),
+      scaleX = lerp(a.scaleX, b.scaleX),
+      scaleY = lerp(a.scaleY, b.scaleY),
+      rotationDeg = lerp(a.rotationDeg, b.rotationDeg),
+      alpha = lerp(a.alpha, b.alpha).coerceIn(0f, 1f),
+      cornerRadiusDp = lerp(a.cornerRadiusDp.toFloat(), b.cornerRadiusDp.toFloat()).roundToInt().coerceIn(0, 64)
+    )
+  }
+}
+
+@Composable
+fun rememberTimelineAnimationState(
+  config: TimelineAnimationConfig,
+  enabled: Boolean,
+  triggerKey: Any? = Unit
+): EvaluatedTimelinePose {
+  if (!enabled) return EvaluatedTimelinePose()
+  val progress = remember(config.id, triggerKey) { Animatable(0f) }
+  LaunchedEffect(config.id, config.durationMs, config.speedMultiplier, config.delayMs, triggerKey) {
+    progress.snapTo(0f)
+    if (config.delayMs > 0) delay(config.delayMs.toLong())
+    progress.animateTo(
+      targetValue = 1f,
+      animationSpec = tween(
+        durationMillis = config.effectiveDurationMs(),
+        easing = CubicBezierEasing(0.2f, 0.0f, 0.2f, 1.0f)
+      )
+    )
+  }
+  return TimelineKeyframeMath.evaluateAt(config, progress.value)
+}
 
 /**
  * Lightweight declarative Canvas animation renderer driven by [AnimationEffectStyle].

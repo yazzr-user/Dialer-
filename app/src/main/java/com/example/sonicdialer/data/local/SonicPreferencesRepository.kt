@@ -66,6 +66,7 @@ class SonicPreferencesRepository(private val context: Context) {
     val LOW_RAM_MODE = booleanPreferencesKey("low_ram_mode")
     val FLIP_TO_SILENCE = booleanPreferencesKey("flip_to_silence")
     val SILENCE_RINGER_SCREEN_OFF = booleanPreferencesKey("silence_ringer_screen_off")
+    val SILENCE_RINGER_BUTTON_PRESS = booleanPreferencesKey("silence_ringer_button_press")
     val SMART_SCREENING = booleanPreferencesKey("smart_screening")
     val EXTERNAL_LOOKUP = booleanPreferencesKey("external_lookup")
     val EXTERNAL_URL_TEMPLATE = stringPreferencesKey("external_url_template")
@@ -175,6 +176,7 @@ class SonicPreferencesRepository(private val context: Context) {
       prefs[Keys.LOW_RAM_MODE] = next.lowRamMode
       prefs[Keys.FLIP_TO_SILENCE] = next.flipToSilence
       prefs[Keys.SILENCE_RINGER_SCREEN_OFF] = next.silenceRingerOnScreenOff
+      prefs[Keys.SILENCE_RINGER_BUTTON_PRESS] = next.silenceRingerOnButtonPress
       prefs[Keys.SMART_SCREENING] = next.smartCallScreening
       prefs[Keys.EXTERNAL_LOOKUP] = next.externalLookupEnabled
       prefs[Keys.EXTERNAL_URL_TEMPLATE] = next.externalLookupUrlTemplate
@@ -282,6 +284,7 @@ class SonicPreferencesRepository(private val context: Context) {
       lowRamMode = prefs[Keys.LOW_RAM_MODE] ?: false,
       flipToSilence = prefs[Keys.FLIP_TO_SILENCE] ?: true,
       silenceRingerOnScreenOff = prefs[Keys.SILENCE_RINGER_SCREEN_OFF] ?: true,
+      silenceRingerOnButtonPress = prefs[Keys.SILENCE_RINGER_BUTTON_PRESS] ?: true,
       smartCallScreening = prefs[Keys.SMART_SCREENING] ?: false,
       externalLookupEnabled = prefs[Keys.EXTERNAL_LOOKUP] ?: true,
       externalLookupUrlTemplate = prefs[Keys.EXTERNAL_URL_TEMPLATE] ?: "",

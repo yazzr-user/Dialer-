@@ -142,6 +142,27 @@ fun PhysicalButtonsScreen(
               modifier = Modifier.testTag("physical_buttons_master_switch")
             )
           }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+              Text("Silence Ring & Vibration on Button Press", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "Stops ringing & vibration for that incoming call on unmapped Volume or Power/screen-off presses without putting your phone into Silent Mode.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Switch(
+              checked = settings.silenceRingerOnButtonPress,
+              onCheckedChange = { enabled ->
+                onUpdateSettings { it.copy(silenceRingerOnButtonPress = enabled, silenceRingerOnScreenOff = enabled) }
+              },
+              modifier = Modifier.testTag("silence_ringer_button_press_switch")
+            )
+          }
         }
       }
     }

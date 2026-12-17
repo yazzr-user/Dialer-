@@ -14,11 +14,18 @@ import org.junit.Test
 class SettingsRegistryAndPhotoTest {
 
   @Test
-  fun settingsRegistry_hasAll22UniqueSectionsAndSupportsPartialKeywordSearch() {
+  fun settingsRegistry_hasAll32UniqueSectionsWithWorkspaceLastAndSupportsSearch() {
     val all = SettingsRegistry.allSections
-    assertEquals(22, all.size)
-    assertEquals(22, all.map { it.route }.toSet().size)
-    assertEquals(22, all.map { it.title }.toSet().size)
+    assertEquals(32, all.size)
+    assertEquals(32, all.map { it.route }.toSet().size)
+    assertEquals(32, all.map { it.title }.toSet().size)
+
+    // Workspace MUST always be the last main category and last section
+    assertEquals(
+      com.example.sonicdialer.ui.screens.settings.SettingsCategory.WORKSPACE,
+      com.example.sonicdialer.ui.screens.settings.SettingsCategory.entries.last()
+    )
+    assertEquals(SettingsSectionId.WORKSPACE, all.last())
 
     assertEquals(all, SettingsRegistry.search(""))
     assertTrue(SettingsRegistry.search("zzz_no_match_999").isEmpty())
@@ -32,9 +39,15 @@ class SettingsRegistryAndPhotoTest {
 
     val animHits = SettingsRegistry.search("anim")
     assertTrue(animHits.contains(SettingsSectionId.ANIMATION_STORE))
+    assertTrue(animHits.contains(SettingsSectionId.ANIMATION_TIMELINE_STUDIO))
 
     val multiTokenHits = SettingsRegistry.search("accept button")
     assertTrue(multiTokenHits.contains(SettingsSectionId.ACCEPT_BUTTON_STUDIO))
+
+    assertTrue(SettingsRegistry.search("workspace").contains(SettingsSectionId.WORKSPACE))
+    assertTrue(SettingsRegistry.search("sonicworkspace").contains(SettingsSectionId.WORKSPACE))
+    assertTrue(SettingsRegistry.search("ttf").contains(SettingsSectionId.FONT_LIBRARY))
+    assertTrue(SettingsRegistry.search("rollback").contains(SettingsSectionId.VERSION_HISTORY))
   }
 
   @Test

@@ -8,14 +8,22 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import com.example.sonicdialer.data.local.CustomFontEntity
 import com.example.sonicdialer.data.model.FontChoice
 import com.example.sonicdialer.data.model.SonicSettings
 import com.example.sonicdialer.data.model.SonicThemeMode
+import com.example.sonicdialer.theme.AppColorPaletteConfig
+import com.example.sonicdialer.theme.ElementTypographyConfig
+import com.example.sonicdialer.theme.FontEngine
 import com.example.sonicdialer.theme.SonicThemeConfig
 import com.example.sonicdialer.theme.SonicThemePresets
+import com.example.sonicdialer.theme.TextElementId
 
 data class SonicExtendedColors(
   val callGreen: Color = EmeraldCall,
@@ -24,8 +32,39 @@ data class SonicExtendedColors(
   val dividerSubtle: Color = AmoledDivider,
   val cardElevated: Color = AmoledSurfaceElevated,
   val settings: SonicSettings = SonicSettings(),
-  val themeConfig: SonicThemeConfig = SonicThemePresets.LIQUID_GLASS
-)
+  val themeConfig: SonicThemeConfig = SonicThemePresets.LIQUID_GLASS,
+  val palette: AppColorPaletteConfig = AppColorPaletteConfig(),
+  val customFonts: List<CustomFontEntity> = emptyList(),
+  val fontEngine: FontEngine? = null
+) {
+  fun fontFamilyFor(id: TextElementId, fallback: FontFamily = FontFamily.Default): FontFamily {
+    val spec = themeConfig.resolveTextStyle(id)
+    val engine = fontEngine
+    return if (engine != null && spec.fontId.isNotBlank()) {
+      engine.resolveComposeFontFamily(spec.fontId, customFonts, fallback)
+    } else if (spec.fontId.startsWith("builtin:")) {
+      runCatching { FontChoice.valueOf(spec.fontId.removePrefix("builtin:")) }.getOrNull()?.toFontFamily() ?: fallback
+    } else {
+      fallback
+    }
+  }
+
+  fun textStyleFor(
+    id: TextElementId,
+    base: TextStyle,
+    fallbackFamily: FontFamily = FontFamily.Default,
+    fallbackColor: Color = Color.Unspecified
+  ): TextStyle {
+    val spec = themeConfig.resolveTextStyle(id)
+    val fam = fontFamilyFor(id, fallbackFamily)
+    return spec.toComposeTextStyle(base, fam, fallbackColor)
+  }
+
+  fun transformedText(id: TextElementId, raw: String): String {
+    val spec = themeConfig.resolveTextStyle(id)
+    return ElementTypographyConfig.applyTransform(raw, spec.transform)
+  }
+}
 
 val LocalSonicColors = staticCompositionLocalOf { SonicExtendedColors() }
 
@@ -33,6 +72,8 @@ val LocalSonicColors = staticCompositionLocalOf { SonicExtendedColors() }
 fun SonicDialerTheme(
   settings: SonicSettings = SonicSettings(),
   themeConfig: SonicThemeConfig? = null,
+  customFonts: List<CustomFontEntity> = emptyList(),
+  fontEngine: FontEngine? = null,
   content: @Composable () -> Unit
 ) {
   val context = LocalContext.current
@@ -64,17 +105,18 @@ fun SonicDialerTheme(
     )
   }
 
-  val accent = Color(activeConfig.accentColorArgb)
-  val primary = Color(activeConfig.primaryColorArgb)
-  val secondary = Color(activeConfig.secondaryColorArgb)
+  val palette = remember(activeConfig) { activeConfig.resolveEffectiveColorPalette() }
+  val accent = Color(palette.accentArgb)
+  val primary = Color(palette.primaryArgb)
+  val secondary = Color(palette.secondaryArgb)
   val callColor = Color(activeConfig.callButtonColorArgb)
   val declineColor = Color(activeConfig.declineButtonColorArgb)
-  val bg = Color(activeConfig.backgroundColorArgb)
-  val surface = Color(activeConfig.surfaceColorArgb)
-  val elevated = Color(activeConfig.elevatedSurfaceColorArgb)
-  val divider = Color(activeConfig.dividerColorArgb)
-  val textPrimary = Color(activeConfig.textPrimaryArgb)
-  val textSecondary = Color(activeConfig.textSecondaryArgb)
+  val bg = Color(palette.backgroundArgb)
+  val surface = Color(palette.surfaceArgb)
+  val elevated = Color(palette.cardArgb)
+  val divider = Color(palette.borderArgb)
+  val textPrimary = Color(palette.textPrimaryArgb)
+  val textSecondary = Color(palette.textSecondaryArgb)
 
   val colorScheme = when {
     activeConfig.useDynamicSystemColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
@@ -130,21 +172,38 @@ fun SonicDialerTheme(
     dividerSubtle = divider,
     cardElevated = elevated,
     settings = settings.copy(
-      accentColorArgb = activeConfig.accentColorArgb,
+      accentColorArgb = palette.accentArgb,
       callButtonColorArgb = activeConfig.callButtonColorArgb,
       declineButtonColorArgb = activeConfig.declineButtonColorArgb,
       contactFont = contactFont,
       numberFont = numberFont
     ),
-    themeConfig = activeConfig
+    themeConfig = activeConfig,
+    palette = palette,
+    customFonts = customFonts,
+    fontEngine = fontEngine
   )
+
+  val resolvedElementFamilies = remember(activeConfig, customFonts, fontEngine) {
+    TextElementId.entries.associateWith { id ->
+      val spec = activeConfig.resolveTextStyle(id)
+      val fallback = if (id == TextElementId.DIALPAD_NUMBERS || id == TextElementId.CALLER_NUMBER) {
+        numberFont.toFontFamily()
+      } else {
+        contactFont.toFontFamily()
+      }
+      val fam = extended.fontFamilyFor(id, fallback)
+      spec to fam
+    }
+  }
 
   val typography = buildSonicTypography(
     contactFont = contactFont,
     numberFont = numberFont,
     fontScale = activeConfig.fontSizeScale,
     letterSpacingExtra = activeConfig.letterSpacingSp,
-    forceBold = activeConfig.boldTypography
+    forceBold = activeConfig.boldTypography,
+    resolvedElementFamilies = resolvedElementFamilies
   )
 
   CompositionLocalProvider(LocalSonicColors provides extended) {
@@ -155,3 +214,4 @@ fun SonicDialerTheme(
     )
   }
 }
+

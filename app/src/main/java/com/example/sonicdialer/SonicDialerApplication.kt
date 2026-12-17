@@ -18,8 +18,15 @@ import com.example.sonicdialer.telecom.CallNotificationHelper
 import com.example.sonicdialer.telecom.CallRecordingManager
 import com.example.sonicdialer.telecom.SonicCallManager
 import com.example.sonicdialer.theme.AnimationStoreManager
+import com.example.sonicdialer.theme.FontEngine
+import com.example.sonicdialer.theme.MarketplaceInstallManager
 import com.example.sonicdialer.theme.RemoteThemeRepository
 import com.example.sonicdialer.theme.ThemeManager
+import com.example.sonicdialer.theme.VersionHistoryManager
+import com.example.sonicdialer.workspace.WorkspacePackageManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class SonicDialerApplication : Application(), ImageLoaderFactory {
 
@@ -33,6 +40,10 @@ class SonicDialerApplication : Application(), ImageLoaderFactory {
     // Pre-initialize callManager & themeManager so DataStore settings & themes are cached synchronously
     container.themeManager
     container.callManager
+    CoroutineScope(Dispatchers.IO).launch {
+      container.marketplaceInstallManager.cleanupInterruptedInstalls()
+      container.workspacePackageManager.cleanupInterruptedStaging()
+    }
   }
 
   // Low-RAM optimized Coil ImageLoader: caps memory cache to 10% of heap for 4 GB devices
@@ -58,6 +69,16 @@ class AppContainer(val application: Application) {
   val database: SonicDatabase by lazy { SonicDatabase.getInstance(application) }
   val preferencesRepository: SonicPreferencesRepository by lazy { SonicPreferencesRepository(application) }
   val themeManager: ThemeManager by lazy { ThemeManager(application) }
+  val fontEngine: FontEngine by lazy { FontEngine(application, database.customFontDao()) }
+  val versionHistoryManager: VersionHistoryManager by lazy {
+    VersionHistoryManager(application, database.customizationVersionDao())
+  }
+  val marketplaceInstallManager: MarketplaceInstallManager by lazy {
+    MarketplaceInstallManager(application, database.marketplacePackageDao())
+  }
+  val workspacePackageManager: WorkspacePackageManager by lazy {
+    WorkspacePackageManager(application, database.workspaceRecordDao())
+  }
   val remoteThemeRepository: RemoteThemeRepository by lazy { RemoteThemeRepository(application) }
   val animationStoreManager: AnimationStoreManager by lazy { AnimationStoreManager(application) }
   val secureCredentialStore: SecureCredentialStore by lazy { SecureCredentialStore(application) }

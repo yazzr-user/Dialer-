@@ -19,7 +19,7 @@ import java.io.IOException
 private val Context.themeDataStore: DataStore<Preferences> by preferencesDataStore(name = "sonic_theme_studio")
 
 class ThemeManager(private val context: Context) {
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   private object Keys {
     val ACTIVE_THEME_JSON = stringPreferencesKey("active_theme_json")
@@ -71,6 +71,7 @@ class ThemeManager(private val context: Context) {
     }
   }
 
+  @Synchronized
   fun applyTheme(theme: SonicThemeConfig, recordHistory: Boolean = true) {
     val sanitized = SonicThemeConfig.sanitize(theme)
     val old = _activeTheme.value
@@ -85,6 +86,7 @@ class ThemeManager(private val context: Context) {
     persistActiveAndPrevious(sanitized, old)
   }
 
+  @Synchronized
   fun undoThemeChange(): Boolean {
     if (undoStack.isEmpty()) return false
     val prev = undoStack.removeLast()
@@ -97,6 +99,7 @@ class ThemeManager(private val context: Context) {
     return true
   }
 
+  @Synchronized
   fun redoThemeChange(): Boolean {
     if (redoStack.isEmpty()) return false
     val next = redoStack.removeLast()
@@ -109,6 +112,7 @@ class ThemeManager(private val context: Context) {
     return true
   }
 
+  @Synchronized
   fun rollbackPreviousTheme(): Boolean {
     val prev = _previousTheme.value ?: return false
     val current = _activeTheme.value
@@ -194,6 +198,7 @@ class ThemeManager(private val context: Context) {
     )
   }
 
+  @Synchronized
   fun saveCustomTheme(theme: SonicThemeConfig, applyImmediately: Boolean = true): SonicThemeConfig {
     val sanitized = SonicThemeConfig.sanitize(
       theme.copy(isBuiltIn = false)

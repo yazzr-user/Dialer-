@@ -17,9 +17,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     ContactPreferenceEntity::class,
     CallReminderEntity::class,
     CallNoteSummaryEntity::class,
-    AutomationRuleEntity::class
+    AutomationRuleEntity::class,
+    CustomFontEntity::class,
+    CustomizationVersionEntity::class,
+    MarketplacePackageEntity::class,
+    WorkspaceRecordEntity::class
   ],
-  version = 3,
+  version = 4,
   exportSchema = false
 )
 @TypeConverters(SonicTypeConverters::class)
@@ -32,6 +36,10 @@ abstract class SonicDatabase : RoomDatabase() {
   abstract fun callReminderDao(): CallReminderDao
   abstract fun callNoteSummaryDao(): CallNoteSummaryDao
   abstract fun automationRuleDao(): AutomationRuleDao
+  abstract fun customFontDao(): CustomFontDao
+  abstract fun customizationVersionDao(): CustomizationVersionDao
+  abstract fun marketplacePackageDao(): MarketplacePackageDao
+  abstract fun workspaceRecordDao(): WorkspaceRecordDao
 
   companion object {
     @Volatile
@@ -85,6 +93,82 @@ abstract class SonicDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `custom_fonts` (
+            `fontId` TEXT NOT NULL PRIMARY KEY,
+            `displayLabel` TEXT NOT NULL,
+            `familyName` TEXT NOT NULL,
+            `internalFileName` TEXT NOT NULL,
+            `originalFileName` TEXT NOT NULL,
+            `formatType` TEXT NOT NULL,
+            `supportedWeightsCsv` TEXT NOT NULL,
+            `supportsItalic` INTEGER NOT NULL,
+            `isFavorite` INTEGER NOT NULL,
+            `fileSizeBytes` INTEGER NOT NULL,
+            `sha256` TEXT NOT NULL,
+            `importedAtMillis` INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `customization_versions` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `versionNumber` INTEGER NOT NULL,
+            `label` TEXT NOT NULL,
+            `category` TEXT NOT NULL,
+            `changedFieldsSummary` TEXT NOT NULL,
+            `themePayloadJson` TEXT NOT NULL,
+            `settingsSnapshotJson` TEXT NOT NULL,
+            `assetRefsJson` TEXT NOT NULL,
+            `compatibilityStatus` TEXT NOT NULL,
+            `isActiveSnapshot` INTEGER NOT NULL,
+            `createdAtMillis` INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `marketplace_packages` (
+            `packageId` TEXT NOT NULL PRIMARY KEY,
+            `packageType` TEXT NOT NULL,
+            `category` TEXT NOT NULL,
+            `title` TEXT NOT NULL,
+            `author` TEXT NOT NULL,
+            `versionCode` INTEGER NOT NULL,
+            `versionLabel` TEXT NOT NULL,
+            `sha256` TEXT NOT NULL,
+            `downloadUrl` TEXT NOT NULL,
+            `payloadJson` TEXT NOT NULL,
+            `assetFilesJson` TEXT NOT NULL,
+            `installState` TEXT NOT NULL,
+            `installedAtMillis` INTEGER NOT NULL,
+            `updatedAtMillis` INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `workspace_records` (
+            `workspaceId` TEXT NOT NULL PRIMARY KEY,
+            `title` TEXT NOT NULL,
+            `archiveFilePath` TEXT NOT NULL,
+            `manifestSha256` TEXT NOT NULL,
+            `totalBytes` INTEGER NOT NULL,
+            `assetCount` INTEGER NOT NULL,
+            `sourceType` TEXT NOT NULL,
+            `sourceDeviceLabel` TEXT NOT NULL,
+            `recoveryBackupPath` TEXT NOT NULL,
+            `createdAtMillis` INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+      }
+    }
+
     fun getInstance(context: Context): SonicDatabase {
       return INSTANCE ?: synchronized(this) {
         INSTANCE ?: Room.databaseBuilder(
@@ -92,7 +176,7 @@ abstract class SonicDatabase : RoomDatabase() {
           SonicDatabase::class.java,
           "sonic_dialer.db"
         )
-          .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+          .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
           .build()
           .also { INSTANCE = it }
       }

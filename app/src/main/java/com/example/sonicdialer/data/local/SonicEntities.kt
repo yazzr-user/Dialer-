@@ -123,3 +123,66 @@ data class AutomationRuleEntity(
   val triggerCount: Int = 0,
   val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "custom_fonts")
+data class CustomFontEntity(
+  @PrimaryKey val fontId: String,
+  val displayLabel: String,
+  val familyName: String,
+  val internalFileName: String,
+  val originalFileName: String,
+  val formatType: String,
+  val supportedWeightsCsv: String = "400",
+  val supportsItalic: Boolean = false,
+  val isFavorite: Boolean = false,
+  val fileSizeBytes: Long = 0L,
+  val sha256: String = "",
+  val importedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "customization_versions")
+data class CustomizationVersionEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val versionNumber: Int,
+  val label: String,
+  val category: String,
+  val changedFieldsSummary: String,
+  val themePayloadJson: String,
+  val settingsSnapshotJson: String = "",
+  val assetRefsJson: String = "[]",
+  val compatibilityStatus: String = "COMPATIBLE",
+  val isActiveSnapshot: Boolean = false,
+  val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "marketplace_packages")
+data class MarketplacePackageEntity(
+  @PrimaryKey val packageId: String,
+  val packageType: String,
+  val category: String,
+  val title: String,
+  val author: String,
+  val versionCode: Int = 1,
+  val versionLabel: String = "1.0",
+  val sha256: String = "",
+  val downloadUrl: String = "",
+  val payloadJson: String,
+  val assetFilesJson: String = "[]",
+  val installState: String = "INSTALLED",
+  val installedAtMillis: Long = System.currentTimeMillis(),
+  val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "workspace_records")
+data class WorkspaceRecordEntity(
+  @PrimaryKey val workspaceId: String,
+  val title: String,
+  val archiveFilePath: String,
+  val manifestSha256: String,
+  val totalBytes: Long = 0L,
+  val assetCount: Int = 0,
+  val sourceType: String = "EXPORTED",
+  val sourceDeviceLabel: String = "",
+  val recoveryBackupPath: String = "",
+  val createdAtMillis: Long = System.currentTimeMillis()
+)

@@ -3,9 +3,10 @@ package com.example.sonicdialer.ui.screens.settings
 enum class SettingsCategory(val title: String) {
   DIALER_AND_CALLS("Dialer, Contacts & Calling"),
   CALL_STUDIOS("Call Screen & Button Studios"),
-  APPEARANCE_STORES("Themes, Glass & Animation Stores"),
+  APPEARANCE_STORES("Themes, Typography & Design Studios"),
   AI_AND_SHIELD("SONIC AI, Shield & Voice"),
-  SYSTEM_AND_GAME("Game Mode, Privacy, Storage & Performance")
+  SYSTEM_AND_GAME("Game Mode, Privacy, Storage & Performance"),
+  WORKSPACE("Workspace")
 }
 
 enum class SettingsSectionId(
@@ -49,6 +50,13 @@ enum class SettingsSectionId(
     subtitle = "Locked/unlocked layout, floating card size, position, wallpaper & caller typography",
     category = SettingsCategory.CALL_STUDIOS,
     keywords = listOf("incoming", "locked", "unlocked", "floating", "card", "caller name", "ringing", "wallpaper", "layout")
+  ),
+  INCOMING_DISPLAY_STUDIO(
+    route = "incoming_display_studio",
+    title = "Incoming Call Display Modes",
+    subtitle = "Switch Full Screen, Dynamic Island & Notification Style profiles independently",
+    category = SettingsCategory.CALL_STUDIOS,
+    keywords = listOf("incoming mode", "full screen", "dynamic island", "notification", "privacy", "banner")
   ),
   OUTGOING_CALL_STUDIO(
     route = "studio_outgoing_call",
@@ -106,12 +114,61 @@ enum class SettingsSectionId(
     category = SettingsCategory.APPEARANCE_STORES,
     keywords = listOf("theme", "liquid glass", "preset", "photo to theme", "export", "import", "studio", "colors")
   ),
+  APP_APPEARANCE_STUDIO(
+    route = "app_appearance_studio",
+    title = "App Appearance & Palette Studio",
+    subtitle = "6 UI presets, 16-color token editor & global translucency",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("appearance", "palette", "color tokens", "amoled", "classic", "minimal", "modern")
+  ),
+  TYPOGRAPHY_STUDIO(
+    route = "typography_studio",
+    title = "Typography & Font Studio",
+    subtitle = "Per-element font sizing, weights, shadows, outlines & case transforms",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("typography", "font", "size", "weight", "letter spacing", "shadow", "outline")
+  ),
+  FONT_LIBRARY(
+    route = "font_library",
+    title = "Font Library & Custom Importer",
+    subtitle = "Import .ttf/.otf fonts, inspect OpenType metadata, favorite & replace",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("font", "ttf", "otf", "import", "opentype", "library", "custom font")
+  ),
+  DIALPAD_WALLPAPER_STUDIO(
+    route = "dialpad_wallpaper_studio",
+    title = "Dial Pad & Wallpaper Studio",
+    subtitle = "Custom dialpad wallpaper, saturation, AMOLED scrim, key geometry & contrast",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("dialpad wallpaper", "saturation", "key shape", "wcag", "contrast", "amoled darken")
+  ),
+  HOME_SCREEN_STUDIO(
+    route = "home_screen_studio",
+    title = "Home Screen & Navigation Studio",
+    subtitle = "Reorder sections, default tab, nav style & home backdrop photo",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("home screen", "reorder", "tabs", "bottom bar", "navigation", "sections")
+  ),
+  LOGO_BRANDING_STUDIO(
+    route = "logo_branding_studio",
+    title = "Logo & Branding Studio",
+    subtitle = "Custom in-app emblem, brand title, tagline, splash & header branding",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("logo", "branding", "emblem", "splash", "header", "title")
+  ),
+  ANIMATION_TIMELINE_STUDIO(
+    route = "animation_timeline_studio",
+    title = "Timeline Animation Editor",
+    subtitle = "Keyframe timeline scrubbing, spring curves & custom call transitions",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("timeline", "keyframe", "animation editor", "curve", "spring", "transition")
+  ),
   ONLINE_THEME_STORE(
     route = "online_theme_store",
-    title = "Online Theme Store",
-    subtitle = "Curated showcase, HTTPS remote theme catalogues & external JSON converter",
+    title = "Online Theme & Component Store",
+    subtitle = "Complete themes, partial slices, animation packs, Try Sandbox & Remix Studio",
     category = SettingsCategory.APPEARANCE_STORES,
-    keywords = listOf("online theme", "store", "download theme", "json", "convert", "catalogue", "showcase")
+    keywords = listOf("online theme", "store", "download theme", "json", "convert", "marketplace", "remix", "sandbox")
   ),
   ANIMATION_STORE(
     route = "animation_store",
@@ -119,6 +176,13 @@ enum class SettingsSectionId(
     subtitle = "Built-in & HTTPS motion packs assigned to call, island & button targets",
     category = SettingsCategory.APPEARANCE_STORES,
     keywords = listOf("animation", "store", "pulse", "ripple", "shimmer", "motion", "effects", "pack")
+  ),
+  VERSION_HISTORY(
+    route = "version_history",
+    title = "Version History & Rollback",
+    subtitle = "Compare saved customization checkpoints, verify assets & 1-tap rollback",
+    category = SettingsCategory.APPEARANCE_STORES,
+    keywords = listOf("version", "history", "rollback", "restore", "diff", "checkpoint", "snapshot")
   ),
   AI_SETTINGS(
     route = "ai_settings",
@@ -168,6 +232,13 @@ enum class SettingsSectionId(
     subtitle = "4 GB RAM tuning, Low RAM Mode, reduce motion, shadows & history depth",
     category = SettingsCategory.SYSTEM_AND_GAME,
     keywords = listOf("performance", "ram", "4 gb", "low ram", "reduce motion", "shadows", "speed", "battery", "history depth")
+  ),
+  WORKSPACE(
+    route = "workspace",
+    title = "Workspace",
+    subtitle = "Export, share & import portable .sonicworkspace setup archives",
+    category = SettingsCategory.WORKSPACE,
+    keywords = listOf("workspace", "export", "import", "share", "backup", "zip", "sonicworkspace", "portable")
   )
 }
 

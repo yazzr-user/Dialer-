@@ -14,6 +14,7 @@ import com.example.sonicdialer.SonicDialerApplication
 import com.example.sonicdialer.data.model.CallDisplayMode
 import com.example.sonicdialer.data.model.IncomingCallLayout
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
+import com.example.sonicdialer.theme.IncomingCallDisplayMode
 
 class SonicInCallService : InCallService() {
 
@@ -49,14 +50,17 @@ class SonicInCallService : InCallService() {
 
     val state = getCallStateCompat(call)
     val settings = manager.currentSettings
+    val incomingMode = manager.currentThemeConfig.incomingPresentation.activeMode
     val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     val isLocked = keyguard?.isKeyguardLocked == true
     val hasOverlay = Settings.canDrawOverlays(this)
-    val isFullScreenMode = settings.callDisplayMode == CallDisplayMode.FULL_SCREEN
+    val isFullScreenMode = settings.callDisplayMode == CallDisplayMode.FULL_SCREEN &&
+      incomingMode == IncomingCallDisplayMode.FULL_SCREEN
 
     val shouldLaunchUi = when {
       isLocked -> true
       state == Call.STATE_SELECT_PHONE_ACCOUNT -> true
+      state == Call.STATE_RINGING && incomingMode == IncomingCallDisplayMode.NOTIFICATION_STYLE -> false
       isFullScreenMode -> settings.incomingCallLayout != IncomingCallLayout.HEADS_UP || state != Call.STATE_RINGING
       else -> {
         // Dynamic Island Mode:

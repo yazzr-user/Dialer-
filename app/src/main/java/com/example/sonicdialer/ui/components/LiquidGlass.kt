@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,9 +62,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.sonicdialer.theme.AppLogoBrandingConfig
 import com.example.sonicdialer.theme.ImageFitMode
 import com.example.sonicdialer.theme.ImageTransformConfig
 import com.example.sonicdialer.theme.SonicThemeConfig
+import com.example.sonicdialer.theme.TextElementId
 import com.example.sonicdialer.theme.ThemeAssetStorage
 import com.example.ui.theme.LocalSonicColors
 import java.io.File
@@ -250,17 +255,13 @@ fun ThemeBackgroundImageLayer(
     ImageFitMode.CENTER -> ContentScale.Inside
   }
 
-  val colorFilter = remember(transform.brightness, transform.contrast) {
-    val c = transform.contrast
-    val b = transform.brightness * 255f
-    val translate = (1f - c) * 127.5f + b
+  val colorFilter = remember(transform.brightness, transform.contrast, transform.saturation) {
     ColorFilter.colorMatrix(
       ColorMatrix(
-        floatArrayOf(
-          c, 0f, 0f, 0f, translate,
-          0f, c, 0f, 0f, translate,
-          0f, 0f, c, 0f, translate,
-          0f, 0f, 0f, 1f, 0f
+        ColorMatrixMath.buildAdjustMatrix(
+          brightness = transform.brightness,
+          contrast = transform.contrast,
+          saturation = transform.saturation
         )
       )
     )
@@ -323,7 +324,13 @@ fun LiquidGlassNavBar(
 ) {
   val sonic = LocalSonicColors.current
   val cfg = sonic.themeConfig
-  val accent = Color(cfg.dynamicIslandAccentArgb)
+  val palette = sonic.palette
+  val accent = Color(palette.selectedStateArgb)
+  val navBaseColor = if (palette.overrideActive) Color(palette.bottomNavArgb) else Color(cfg.dynamicIslandBgArgb)
+  val navLabelBase = MaterialTheme.typography.labelSmall
+  val navTextStyle = remember(sonic.themeConfig, sonic.customFonts, navLabelBase) {
+    sonic.textStyleFor(TextElementId.NAV_LABELS, navLabelBase)
+  }
 
   Box(
     modifier = modifier
@@ -334,7 +341,7 @@ fun LiquidGlassNavBar(
   ) {
     LiquidGlassSurface(
       shape = RoundedCornerShape(34.dp),
-      baseColor = Color(cfg.dynamicIslandBgArgb),
+      baseColor = navBaseColor,
       accentTint = accent,
       glassOpacityOverride = (cfg.glassOpacity + 0.08f).coerceAtMost(0.94f),
       modifier = Modifier
@@ -391,18 +398,18 @@ fun LiquidGlassNavBar(
                 tint = if (selected) {
                   if (cfg.isDark) Color.White else accent
                 } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
+                  Color(palette.iconArgb).copy(alpha = 0.68f)
                 },
                 modifier = Modifier.size(21.dp)
               )
               Text(
-                text = item.label,
-                style = MaterialTheme.typography.labelSmall,
+                text = sonic.transformedText(TextElementId.NAV_LABELS, item.label),
+                style = navTextStyle,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected) {
                   if (cfg.isDark) Color.White else accent
                 } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
+                  Color(palette.textSecondaryArgb)
                 },
                 maxLines = 1
               )
@@ -474,3 +481,72 @@ fun PopupDustbinTarget(
     }
   }
 }
+
+/**
+ * Renders the customizable app brand mark (preset vector emblem or imported custom PNG/JPG logo)
+ * for Splash and Top Header branding.
+ */
+@Composable
+fun SonicBrandBadge(
+  branding: AppLogoBrandingConfig,
+  size: Dp = 36.dp,
+  modifier: Modifier = Modifier
+) {
+  val shape = RoundedCornerShape(branding.cornerRadiusDp.coerceIn(0, 40).dp)
+  val bg = Color(branding.bgColorArgb)
+  val accent = Color(branding.accentColorArgb)
+
+  Box(
+    modifier = modifier
+      .size(size)
+      .clip(shape)
+      .background(bg)
+      .border(1.dp, accent.copy(alpha = 0.5f), shape)
+      .padding(branding.paddingDp.coerceIn(0, 14).dp),
+    contentAlignment = Alignment.Center
+  ) {
+    if (branding.hasCustomLogo && ThemeAssetStorage.fileExists(branding.customLogoPath)) {
+      AsyncImage(
+        model = File(branding.customLogoPath),
+        contentDescription = branding.brandTitle,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer {
+            scaleX = branding.zoom
+            scaleY = branding.zoom
+            translationX = branding.offsetX
+            translationY = branding.offsetY
+          }
+      )
+    } else {
+      when (branding.presetId) {
+        "emerald_pulse" -> Icon(
+          imageVector = Icons.Default.GraphicEq,
+          contentDescription = branding.brandTitle,
+          tint = accent,
+          modifier = Modifier.fillMaxSize(0.76f)
+        )
+        "cyber_glass" -> Icon(
+          imageVector = Icons.Default.Bolt,
+          contentDescription = branding.brandTitle,
+          tint = accent,
+          modifier = Modifier.fillMaxSize(0.74f)
+        )
+        "minimal_monogram" -> Text(
+          text = branding.brandTitle.firstOrNull()?.uppercaseChar()?.toString() ?: "S",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.ExtraBold,
+          color = accent
+        )
+        else -> Icon(
+          imageVector = Icons.Default.Call,
+          contentDescription = branding.brandTitle,
+          tint = accent,
+          modifier = Modifier.fillMaxSize(0.68f)
+        )
+      }
+    }
+  }
+}
+

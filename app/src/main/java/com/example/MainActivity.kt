@@ -38,6 +38,17 @@ class MainActivity : ComponentActivity() {
     val callManager = (application as? SonicDialerApplication)?.container?.callManager
     if (callManager != null) {
       val session = callManager.sessionState.value
+      val settings = callManager.currentSettings
+      if (!inTestMode &&
+        event.action == KeyEvent.ACTION_DOWN &&
+        session.isIncomingRinging &&
+        (settings.silenceRingerOnButtonPress || settings.silenceRingerOnScreenOff) &&
+        (event.keyCode == KeyEvent.KEYCODE_POWER ||
+          event.keyCode == KeyEvent.KEYCODE_SLEEP ||
+          event.keyCode == KeyEvent.KEYCODE_HEADSETHOOK)
+      ) {
+        callManager.silenceRinger()
+      }
       if (inTestMode || session.hasCalls) {
         val consumed = physicalButtonController.handleKeyEvent(
           keyCode = event.keyCode,
@@ -45,7 +56,7 @@ class MainActivity : ComponentActivity() {
           repeatCount = event.repeatCount,
           hasActiveCalls = session.hasCalls,
           isIncomingRinging = session.isIncomingRinging,
-          settings = callManager.currentSettings,
+          settings = settings,
           testMode = inTestMode
         ) { result ->
           if (inTestMode) {
@@ -107,6 +118,9 @@ class MainActivity : ComponentActivity() {
             dialerViewModel.setDialedNumber(number)
             dialerViewModel.navigateToRoute("dialer")
           }
+        } else if (data != null && (data.scheme == "content" || data.scheme == "file")) {
+          dialerViewModel.openWorkspaceImportUri(data)
+          dialerViewModel.navigateToRoute("workspace")
         }
       }
       CallNotificationHelper.ACTION_OPEN_CALL_DETAILS -> {

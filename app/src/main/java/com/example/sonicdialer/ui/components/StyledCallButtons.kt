@@ -110,17 +110,13 @@ fun StyledImageFillLayer(
     ImageFitMode.CENTER -> ContentScale.Inside
   }
 
-  val colorFilter = remember(transform.brightness, transform.contrast) {
-    val c = transform.contrast
-    val b = transform.brightness * 255f
-    val translate = (1f - c) * 127.5f + b
+  val colorFilter = remember(transform.brightness, transform.contrast, transform.saturation) {
     ColorFilter.colorMatrix(
       ColorMatrix(
-        floatArrayOf(
-          c, 0f, 0f, 0f, translate,
-          0f, c, 0f, 0f, translate,
-          0f, 0f, c, 0f, translate,
-          0f, 0f, 0f, 1f, 0f
+        ColorMatrixMath.buildAdjustMatrix(
+          brightness = transform.brightness,
+          contrast = transform.contrast,
+          saturation = transform.saturation
         )
       )
     )

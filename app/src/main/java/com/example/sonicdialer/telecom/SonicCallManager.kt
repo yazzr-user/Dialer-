@@ -35,6 +35,7 @@ import com.example.sonicdialer.data.model.SpamStatus
 import com.example.sonicdialer.data.model.VibrationPatternOption
 import com.example.sonicdialer.data.repository.CallerIdRepository
 import com.example.sonicdialer.sonicdialer.ui.call.InCallActivity
+import com.example.sonicdialer.theme.IncomingCallDisplayMode
 import com.example.sonicdialer.theme.SonicThemeConfig
 import com.example.sonicdialer.theme.SonicThemePresets
 import com.example.sonicdialer.theme.ThemeManager
@@ -152,8 +153,9 @@ class SonicCallManager(
 
   private val screenOffReceiver = object : BroadcastReceiver() {
     override fun onReceive(ctx: Context?, intent: Intent?) {
-      if (intent?.action == Intent.ACTION_SCREEN_OFF &&
-        currentSettings.silenceRingerOnScreenOff &&
+      val action = intent?.action
+      if ((action == Intent.ACTION_SCREEN_OFF || action == Intent.ACTION_SCREEN_ON) &&
+        (currentSettings.silenceRingerOnScreenOff || currentSettings.silenceRingerOnButtonPress) &&
         _sessionState.value.isIncomingRinging
       ) {
         silenceRinger()
@@ -806,6 +808,11 @@ class SonicCallManager(
         val sms = settings.rejectWithSmsTemplate.ifBlank { "I'll call you back soon." }
         rejectActiveRinging(sms)
       }
+      PhysicalButtonAction.SILENCE_RINGER -> {
+        if (current.isIncomingRinging) {
+          silenceRinger()
+        }
+      }
       PhysicalButtonAction.END_CALL -> if (!current.isIncomingRinging) disconnectPrimary()
       PhysicalButtonAction.TOGGLE_MUTE -> if (!current.isIncomingRinging) toggleMute()
       PhysicalButtonAction.TOGGLE_SPEAKER -> if (!current.isIncomingRinging) toggleSpeaker()
@@ -895,7 +902,9 @@ class SonicCallManager(
 
   private fun startIncomingAlerts(callId: String, number: String, settings: SonicSettings) {
     if (settings.flipToSilence) startFlipDetector()
-    if (settings.silenceRingerOnScreenOff) registerScreenOffReceiver()
+    if (settings.silenceRingerOnScreenOff || settings.silenceRingerOnButtonPress) {
+      registerScreenOffReceiver()
+    }
     triggerCustomVibrationIfNeeded(settings)
     val pref = findContactPrefSync(number)
     val isVip = pref?.vipBypassProtection == true
@@ -915,10 +924,14 @@ class SonicCallManager(
   private fun registerScreenOffReceiver() {
     if (screenOffReceiverRegistered) return
     runCatching {
+      val filter = IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_OFF)
+        addAction(Intent.ACTION_SCREEN_ON)
+      }
       ContextCompat.registerReceiver(
         context,
         screenOffReceiver,
-        IntentFilter(Intent.ACTION_SCREEN_OFF),
+        filter,
         ContextCompat.RECEIVER_EXPORTED
       )
       screenOffReceiverRegistered = true
@@ -957,6 +970,13 @@ class SonicCallManager(
   }
 
   private fun stopVibrator() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      runCatching {
+        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        vm?.cancel()
+        vm?.defaultVibrator?.cancel()
+      }
+    }
     runCatching { getVibrator()?.cancel() }
   }
 
@@ -1066,8 +1086,13 @@ class SonicCallManager(
       return
     }
     val audio = _sessionState.value.audioState
+    val presentation = currentThemeConfig.incomingPresentation
+    val notifProfile = presentation.notificationStyle
+    val isNotifStyleIncoming = primary.state == Call.STATE_RINGING &&
+      presentation.activeMode == IncomingCallDisplayMode.NOTIFICATION_STYLE
     val fullScreenIntentEnabled = primary.state == Call.STATE_RINGING &&
-      (currentSettings.callDisplayMode == CallDisplayMode.FULL_SCREEN || isKeyguardLocked())
+      (isKeyguardLocked() ||
+        (presentation.activeMode == IncomingCallDisplayMode.FULL_SCREEN && currentSettings.callDisplayMode == CallDisplayMode.FULL_SCREEN))
 
     val notification = CallNotificationHelper.buildCallNotification(
       context = context,
@@ -1076,10 +1101,13 @@ class SonicCallManager(
       callState = primary.state,
       isMuted = audio.isMuted,
       isSpeakerOn = audio.route == CallAudioState.ROUTE_SPEAKER,
-      simLabel = primary.simLabel,
-      callerIdSubtitle = primary.identity.source.label.takeIf { it != CallerIdSource.UNKNOWN.label },
+      simLabel = if (!isNotifStyleIncoming || notifProfile.showSimBadge) primary.simLabel else null,
+      callerIdSubtitle = if (!isNotifStyleIncoming || notifProfile.showSpamBadge) {
+        primary.identity.source.label.takeIf { it != CallerIdSource.UNKNOWN.label }
+      } else null,
       connectTimeMillis = primary.connectTimeMillis,
-      fullScreenIntentEnabled = fullScreenIntentEnabled
+      fullScreenIntentEnabled = fullScreenIntentEnabled,
+      privacyHideNumber = notifProfile.privacyHideNumber
     )
     val fgsOk = runCatching {
       val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1111,8 +1139,17 @@ class SonicCallManager(
     val overlay = floatingOverlay ?: return
     val s = _sessionState.value
     val primary = s.primaryCall
-    val effectiveMode = s.uiModeOverride ?: currentSettings.callDisplayMode
+    val presentation = currentThemeConfig.incomingPresentation
+    val effectiveMode = s.uiModeOverride ?: when {
+      primary?.state == Call.STATE_RINGING && presentation.activeMode == IncomingCallDisplayMode.DYNAMIC_ISLAND ->
+        CallDisplayMode.DYNAMIC_ISLAND
+      primary?.state == Call.STATE_RINGING && presentation.activeMode == IncomingCallDisplayMode.NOTIFICATION_STYLE ->
+        CallDisplayMode.FULL_SCREEN
+      else -> currentSettings.callDisplayMode
+    }
     val isDynamicIslandMode = effectiveMode == CallDisplayMode.DYNAMIC_ISLAND
+    val suppressedByNotifMode = primary?.state == Call.STATE_RINGING &&
+      presentation.activeMode == IncomingCallDisplayMode.NOTIFICATION_STYLE
     val hasOverlayPerm = Settings.canDrawOverlays(context)
     val validState = primary != null &&
       primary.state != Call.STATE_DISCONNECTED &&
@@ -1129,6 +1166,7 @@ class SonicCallManager(
       !isInCallActivityForeground &&
       !isKeyguardLocked() &&
       !suppressedByGameMode &&
+      !suppressedByNotifMode &&
       (isDynamicIslandMode || (currentSettings.floatingCallPillEnabled && primary?.state != Call.STATE_RINGING))
 
     if (!shouldShow || primary == null) {
@@ -1137,22 +1175,23 @@ class SonicCallManager(
     }
 
     val isRinging = primary.state == Call.STATE_RINGING
-    val label = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: primary.number
+    val islandProfile = presentation.dynamicIsland
+    val rawLabel = primary.identity.displayName?.takeIf { it.isNotBlank() } ?: if (islandProfile.privacyHideNumber) "Incoming Caller" else primary.number
     val statusText = FloatingCallPillOverlay.formatStatusText(primary.state, s.activeDurationSeconds)
     val theme = currentThemeConfig
     overlay.update(
       shouldShow = true,
       isRinging = isRinging,
-      callerLabel = label,
+      callerLabel = rawLabel,
       statusOrDuration = statusText,
       isMuted = s.audioState.isMuted,
       isSpeakerOn = s.audioState.route == CallAudioState.ROUTE_SPEAKER,
       desiredExpanded = if (!currentSettings.dynamicIslandCompactDefault) true else s.isIslandExpanded,
-      pillBgArgb = theme.dynamicIslandBgArgb,
-      pillAccentArgb = theme.dynamicIslandAccentArgb,
+      pillBgArgb = islandProfile.bgColorArgb ?: theme.dynamicIslandBgArgb,
+      pillAccentArgb = islandProfile.accentColorArgb ?: theme.dynamicIslandAccentArgb,
       declineColorArgb = theme.declineButtonColorArgb,
-      cornerRadiusDp = theme.dynamicIslandCornerRadiusDp,
-      alpha = theme.dynamicIslandAlpha
+      cornerRadiusDp = if (islandProfile.cornerRadiusDp != 28) islandProfile.cornerRadiusDp else theme.dynamicIslandCornerRadiusDp,
+      alpha = if (islandProfile.bgAlpha != 0.92f) islandProfile.bgAlpha else theme.dynamicIslandAlpha
     )
   }
 

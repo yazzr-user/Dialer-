@@ -163,6 +163,7 @@ data class ImageTransformConfig(
   val blurDp: Float = 0f,
   val brightness: Float = 0f,
   val contrast: Float = 1.0f,
+  val saturation: Float = 1.0f,
   val overlayColorArgb: Long = 0xFF000000L,
   val overlayAlpha: Float = 0.35f,
   val opacity: Float = 1.0f
@@ -179,6 +180,7 @@ data class ImageTransformConfig(
       blurDp = raw.blurDp.coerceIn(0f, 30f),
       brightness = raw.brightness.coerceIn(-0.6f, 0.6f),
       contrast = raw.contrast.coerceIn(0.4f, 2.0f),
+      saturation = raw.saturation.coerceIn(0f, 2.0f),
       overlayAlpha = raw.overlayAlpha.coerceIn(0f, 0.92f),
       opacity = raw.opacity.coerceIn(0f, 1f)
     )
@@ -324,11 +326,62 @@ data class SonicThemeConfig(
   val globalBgImage: ImageTransformConfig? = null,
   val screenOverrides: Map<ThemeTargetScreen, ScreenThemeOverride> = emptyMap(),
   val callLayouts: Map<CallScreenSlot, CallScreenLayoutConfig> = emptyMap(),
-  val version: Int = 3,
+  val typographyPreset: TypographyPresetId = TypographyPresetId.LIQUID_GLASS,
+  val elementTypography: Map<TextElementId, ElementTypographyConfig> = emptyMap(),
+  val visualElements: Map<VisualElementId, VisualElementConfig> = emptyMap(),
+  val dialPadDesign: DialPadDesignConfig = DialPadDesignConfig(),
+  val incomingPresentation: IncomingCallPresentationConfig = IncomingCallPresentationConfig(),
+  val appAppearance: AppAppearanceConfig = AppAppearanceConfig(),
+  val timelineAnimations: Map<AnimationEventTarget, TimelineAnimationConfig> = emptyMap(),
+  val version: Int = 4,
   val sourceLabel: String = "Built-in"
 ) {
   fun resolveCallLayout(slot: CallScreenSlot): CallScreenLayoutConfig {
     return callLayouts[slot] ?: CallScreenLayoutConfig.defaultFor(slot)
+  }
+
+  fun resolveTextStyle(id: TextElementId): ElementTypographyConfig {
+    return elementTypography[id]
+      ?: TypographyPresets.build(typographyPreset)[id]
+      ?: ElementTypographyConfig(elementId = id)
+  }
+
+  fun resolveVisualElement(id: VisualElementId): VisualElementConfig {
+    return visualElements[id] ?: VisualElementConfig(id = id)
+  }
+
+  fun resolveTimelineAnimation(event: AnimationEventTarget): TimelineAnimationConfig {
+    return timelineAnimations[event]
+      ?: TimelineAnimationConfig(
+        id = "default_${event.name.lowercase()}",
+        name = event.label,
+        targetEvent = event
+      )
+  }
+
+  fun resolveEffectiveColorPalette(): AppColorPaletteConfig {
+    val p = appAppearance.colorPalette
+    if (p.overrideActive) return p
+    return AppColorPaletteConfig(
+      overrideActive = false,
+      primaryArgb = primaryColorArgb,
+      secondaryArgb = secondaryColorArgb,
+      accentArgb = accentColorArgb,
+      backgroundArgb = backgroundColorArgb,
+      surfaceArgb = surfaceColorArgb,
+      cardArgb = elevatedSurfaceColorArgb,
+      textPrimaryArgb = textPrimaryArgb,
+      textSecondaryArgb = textSecondaryArgb,
+      iconArgb = textPrimaryArgb,
+      buttonArgb = callButtonColorArgb,
+      borderArgb = dividerColorArgb,
+      selectedStateArgb = accentColorArgb,
+      navBarArgb = backgroundColorArgb,
+      statusBarArgb = backgroundColorArgb,
+      dialogArgb = elevatedSurfaceColorArgb,
+      bottomNavArgb = surfaceColorArgb,
+      globalOpacity = cardAlpha
+    )
   }
 
   fun resolveForScreen(target: ThemeTargetScreen): ResolvedScreenTheme {
@@ -338,11 +391,12 @@ data class SonicThemeConfig(
       globalOv?.buttons?.let { putAll(it) }
       specific?.buttons?.let { putAll(it) }
     }
+    val palette = resolveEffectiveColorPalette()
     return ResolvedScreenTheme(
-      backgroundColorArgb = specific?.bgColorArgb ?: globalOv?.bgColorArgb ?: backgroundColorArgb,
-      surfaceColorArgb = specific?.surfaceColorArgb ?: globalOv?.surfaceColorArgb ?: surfaceColorArgb,
-      accentColorArgb = specific?.accentColorArgb ?: globalOv?.accentColorArgb ?: accentColorArgb,
-      textPrimaryArgb = specific?.textPrimaryArgb ?: globalOv?.textPrimaryArgb ?: textPrimaryArgb,
+      backgroundColorArgb = specific?.bgColorArgb ?: globalOv?.bgColorArgb ?: palette.backgroundArgb,
+      surfaceColorArgb = specific?.surfaceColorArgb ?: globalOv?.surfaceColorArgb ?: palette.surfaceArgb,
+      accentColorArgb = specific?.accentColorArgb ?: globalOv?.accentColorArgb ?: palette.accentArgb,
+      textPrimaryArgb = specific?.textPrimaryArgb ?: globalOv?.textPrimaryArgb ?: palette.textPrimaryArgb,
       bgImage = specific?.bgImage ?: globalOv?.bgImage ?: globalBgImage,
       glassOpacity = specific?.glassOpacity ?: globalOv?.glassOpacity ?: glassOpacity,
       blurRadiusDp = specific?.blurIntensity ?: globalOv?.blurIntensity ?: blurRadiusDp,
@@ -352,7 +406,7 @@ data class SonicThemeConfig(
   }
 
   companion object {
-    const val CURRENT_SCHEMA_VERSION = 3
+    const val CURRENT_SCHEMA_VERSION = 4
 
     fun sanitize(raw: SonicThemeConfig): SonicThemeConfig {
       val safeId = raw.id.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48).ifBlank { "custom_theme" }
@@ -363,6 +417,20 @@ data class SonicThemeConfig(
       val cleanCallLayouts = raw.callLayouts.entries.associate { (k, v) ->
         k to CallScreenLayoutConfig.sanitize(v.copy(slot = k))
       }
+      val cleanTypo = raw.elementTypography.entries.associate { (k, v) ->
+        k to ElementTypographyConfig.sanitize(v.copy(elementId = k))
+      }
+      val cleanVisuals = raw.visualElements.entries.associate { (k, v) ->
+        k to VisualElementConfig.sanitize(v.copy(id = k))
+      }
+      val cleanTimelines = raw.timelineAnimations.entries.associate { (k, v) ->
+        k to TimelineAnimationConfig.sanitize(v.copy(targetEvent = k))
+      }
+      val cleanAppearance = raw.appAppearance.copy(
+        colorPalette = AppColorPaletteConfig.sanitize(raw.appAppearance.colorPalette),
+        homeLayout = HomeScreenLayoutConfig.sanitize(raw.appAppearance.homeLayout),
+        logoBranding = AppLogoBrandingConfig.sanitize(raw.appAppearance.logoBranding)
+      )
       return raw.copy(
         schemaVersion = CURRENT_SCHEMA_VERSION,
         id = safeId,
@@ -382,6 +450,16 @@ data class SonicThemeConfig(
         globalBgImage = raw.globalBgImage?.let { ImageTransformConfig.sanitize(it) },
         screenOverrides = cleanOverrides,
         callLayouts = cleanCallLayouts,
+        elementTypography = cleanTypo,
+        visualElements = cleanVisuals,
+        dialPadDesign = DialPadDesignConfig.sanitize(raw.dialPadDesign),
+        incomingPresentation = raw.incomingPresentation.copy(
+          fullScreen = IncomingModeProfile.sanitize(raw.incomingPresentation.fullScreen),
+          dynamicIsland = IncomingModeProfile.sanitize(raw.incomingPresentation.dynamicIsland),
+          notificationStyle = IncomingModeProfile.sanitize(raw.incomingPresentation.notificationStyle)
+        ),
+        appAppearance = cleanAppearance,
+        timelineAnimations = cleanTimelines,
         version = raw.version.coerceAtLeast(1),
         sourceLabel = raw.sourceLabel.trim().take(32).ifBlank { "Custom" }
       )
@@ -708,7 +786,7 @@ object SonicThemePresets {
 }
 
 object ThemeJsonSerializer {
-  private const val MAX_JSON_BYTES = 131_072
+  private const val MAX_JSON_BYTES = 524_288
 
   fun argbToHex(argb: Long): String {
     val unsigned = argb and 0xFFFFFFFFL
@@ -723,7 +801,7 @@ object ThemeJsonSerializer {
     return if (cleaned.length == 6) (0xFF000000L or value) else value
   }
 
-  private fun imageTransformToJson(img: ImageTransformConfig): JSONObject = JSONObject().apply {
+  fun imageTransformToJson(img: ImageTransformConfig): JSONObject = JSONObject().apply {
     put("imagePath", img.imagePath)
     put("fitMode", img.fitMode.name)
     put("zoom", img.zoom.toDouble())
@@ -733,12 +811,13 @@ object ThemeJsonSerializer {
     put("blurDp", img.blurDp.toDouble())
     put("brightness", img.brightness.toDouble())
     put("contrast", img.contrast.toDouble())
+    put("saturation", img.saturation.toDouble())
     put("overlayColor", argbToHex(img.overlayColorArgb))
     put("overlayAlpha", img.overlayAlpha.toDouble())
     put("opacity", img.opacity.toDouble())
   }
 
-  private fun imageTransformFromJson(obj: JSONObject?): ImageTransformConfig? {
+  fun imageTransformFromJson(obj: JSONObject?): ImageTransformConfig? {
     if (obj == null) return null
     val fitStr = obj.optString("fitMode", ImageFitMode.FILL.name)
     val fit = runCatching { ImageFitMode.valueOf(fitStr) }.getOrDefault(ImageFitMode.FILL)
@@ -753,6 +832,7 @@ object ThemeJsonSerializer {
         blurDp = obj.optDouble("blurDp", 0.0).toFloat(),
         brightness = obj.optDouble("brightness", 0.0).toFloat(),
         contrast = obj.optDouble("contrast", 1.0).toFloat(),
+        saturation = obj.optDouble("saturation", 1.0).toFloat(),
         overlayColorArgb = parseHexColor(obj.optString("overlayColor", ""), 0xFF000000L),
         overlayAlpha = obj.optDouble("overlayAlpha", 0.35).toFloat(),
         opacity = obj.optDouble("opacity", 1.0).toFloat()
@@ -991,6 +1071,32 @@ object ThemeJsonSerializer {
         put("callLayouts", layoutsObj)
       }
 
+      put("typographyPreset", clean.typographyPreset.name)
+      if (clean.elementTypography.isNotEmpty()) {
+        val typoObj = JSONObject()
+        clean.elementTypography.forEach { (elId, cfg) ->
+          typoObj.put(elId.name, SonicStudioSerializer.typographyToJson(cfg))
+        }
+        put("elementTypography", typoObj)
+      }
+      if (clean.visualElements.isNotEmpty()) {
+        val visObj = JSONObject()
+        clean.visualElements.forEach { (vId, cfg) ->
+          visObj.put(vId.name, SonicStudioSerializer.visualElementToJson(cfg))
+        }
+        put("visualElements", visObj)
+      }
+      put("dialPadDesign", SonicStudioSerializer.dialPadToJson(clean.dialPadDesign))
+      put("incomingPresentation", SonicStudioSerializer.incomingPresentationToJson(clean.incomingPresentation))
+      put("appAppearance", SonicStudioSerializer.appAppearanceToJson(clean.appAppearance))
+      if (clean.timelineAnimations.isNotEmpty()) {
+        val animsObj = JSONObject()
+        clean.timelineAnimations.forEach { (evt, cfg) ->
+          animsObj.put(evt.name, SonicStudioSerializer.timelineToJson(cfg))
+        }
+        put("timelineAnimations", animsObj)
+      }
+
       put("version", clean.version)
       put("sourceLabel", clean.sourceLabel)
     }
@@ -1005,7 +1111,7 @@ object ThemeJsonSerializer {
       return Result.failure(IllegalArgumentException("Theme JSON is empty."))
     }
     if (jsonStr.length > MAX_JSON_BYTES) {
-      return Result.failure(IllegalArgumentException("Theme JSON exceeds safe 128 KB limit."))
+      return Result.failure(IllegalArgumentException("Theme JSON exceeds safe 512 KB limit."))
     }
     return runCatching {
       val obj = JSONObject(jsonStr)
@@ -1067,6 +1173,43 @@ object ThemeJsonSerializer {
         }
       }
 
+      val typoPreset = runCatching {
+        TypographyPresetId.valueOf(obj.optString("typographyPreset", TypographyPresetId.LIQUID_GLASS.name))
+      }.getOrDefault(TypographyPresetId.LIQUID_GLASS)
+
+      val elementTypoMap = LinkedHashMap<TextElementId, ElementTypographyConfig>()
+      obj.optJSONObject("elementTypography")?.let { typoRoot ->
+        val tKeys = typoRoot.keys()
+        while (tKeys.hasNext()) {
+          val k = tKeys.next()
+          val elId = runCatching { TextElementId.valueOf(k) }.getOrNull() ?: continue
+          val tObj = typoRoot.optJSONObject(k) ?: continue
+          elementTypoMap[elId] = SonicStudioSerializer.typographyFromJson(elId, tObj)
+        }
+      }
+
+      val visualElsMap = LinkedHashMap<VisualElementId, VisualElementConfig>()
+      obj.optJSONObject("visualElements")?.let { visRoot ->
+        val vKeys = visRoot.keys()
+        while (vKeys.hasNext()) {
+          val k = vKeys.next()
+          val vId = runCatching { VisualElementId.valueOf(k) }.getOrNull() ?: continue
+          val vObj = visRoot.optJSONObject(k) ?: continue
+          visualElsMap[vId] = SonicStudioSerializer.visualElementFromJson(vId, vObj)
+        }
+      }
+
+      val timelinesMap = LinkedHashMap<AnimationEventTarget, TimelineAnimationConfig>()
+      obj.optJSONObject("timelineAnimations")?.let { animRoot ->
+        val aKeys = animRoot.keys()
+        while (aKeys.hasNext()) {
+          val k = aKeys.next()
+          val evt = runCatching { AnimationEventTarget.valueOf(k) }.getOrNull() ?: continue
+          val aObj = animRoot.optJSONObject(k) ?: continue
+          SonicStudioSerializer.timelineFromJson(aObj)?.let { timelinesMap[evt] = it }
+        }
+      }
+
       SonicThemeConfig.sanitize(
         SonicThemeConfig(
           schemaVersion = SonicThemeConfig.CURRENT_SCHEMA_VERSION,
@@ -1116,6 +1259,13 @@ object ThemeJsonSerializer {
           globalBgImage = imageTransformFromJson(obj.optJSONObject("globalBgImage")),
           screenOverrides = overridesMap,
           callLayouts = callLayoutsMap,
+          typographyPreset = typoPreset,
+          elementTypography = elementTypoMap,
+          visualElements = visualElsMap,
+          dialPadDesign = SonicStudioSerializer.dialPadFromJson(obj.optJSONObject("dialPadDesign")),
+          incomingPresentation = SonicStudioSerializer.incomingPresentationFromJson(obj.optJSONObject("incomingPresentation")),
+          appAppearance = SonicStudioSerializer.appAppearanceFromJson(obj.optJSONObject("appAppearance")),
+          timelineAnimations = timelinesMap,
           version = obj.optInt("version", 1),
           sourceLabel = obj.optString("sourceLabel", "Imported")
         )

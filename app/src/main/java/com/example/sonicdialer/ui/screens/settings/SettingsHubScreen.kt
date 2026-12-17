@@ -21,15 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CallReceived
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneInTalk
@@ -42,7 +47,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.ViewQuilt
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -107,7 +116,7 @@ fun SettingsHubScreen(
         Column(modifier = Modifier.weight(1f)) {
           Text("Settings Hub", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
           Text(
-            "22 modular studios & controls • Tap or search any feature",
+            "${SettingsRegistry.allSections.size} modular studios & controls • Tap or search any feature",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
@@ -388,6 +397,7 @@ private fun sectionIcon(section: SettingsSectionId): ImageVector = when (section
   SettingsSectionId.CONTACTS -> Icons.Default.Contacts
   SettingsSectionId.CALLS -> Icons.Default.Call
   SettingsSectionId.INCOMING_CALL_STUDIO -> Icons.Default.CallReceived
+  SettingsSectionId.INCOMING_DISPLAY_STUDIO -> Icons.Default.CallReceived
   SettingsSectionId.OUTGOING_CALL_STUDIO -> Icons.Default.PhoneInTalk
   SettingsSectionId.ACTIVE_CALL_STUDIO -> Icons.Default.Call
   SettingsSectionId.ACCEPT_BUTTON_STUDIO -> Icons.Default.TouchApp
@@ -396,8 +406,16 @@ private fun sectionIcon(section: SettingsSectionId): ImageVector = when (section
   SettingsSectionId.DYNAMIC_ISLAND -> Icons.Default.TouchApp
   SettingsSectionId.NOTIFICATIONS -> Icons.Default.Notifications
   SettingsSectionId.THEME_STUDIO -> Icons.Default.Palette
+  SettingsSectionId.APP_APPEARANCE_STUDIO -> Icons.Default.ColorLens
+  SettingsSectionId.TYPOGRAPHY_STUDIO -> Icons.Default.TextFields
+  SettingsSectionId.FONT_LIBRARY -> Icons.Default.FontDownload
+  SettingsSectionId.DIALPAD_WALLPAPER_STUDIO -> Icons.Default.Wallpaper
+  SettingsSectionId.HOME_SCREEN_STUDIO -> Icons.Default.ViewQuilt
+  SettingsSectionId.LOGO_BRANDING_STUDIO -> Icons.Default.BrandingWatermark
+  SettingsSectionId.ANIMATION_TIMELINE_STUDIO -> Icons.Default.Timeline
   SettingsSectionId.ONLINE_THEME_STORE -> Icons.Default.CloudDownload
   SettingsSectionId.ANIMATION_STORE -> Icons.Default.Animation
+  SettingsSectionId.VERSION_HISTORY -> Icons.Default.History
   SettingsSectionId.AI_SETTINGS -> Icons.Default.AutoAwesome
   SettingsSectionId.SONIC_SHIELD -> Icons.Default.Security
   SettingsSectionId.VOICE_ASSISTANT -> Icons.Default.GraphicEq
@@ -405,4 +423,5 @@ private fun sectionIcon(section: SettingsSectionId): ImageVector = when (section
   SettingsSectionId.PRIVACY_PERMISSIONS -> Icons.Default.PrivacyTip
   SettingsSectionId.STORAGE_DOWNLOADS -> Icons.Default.Storage
   SettingsSectionId.PERFORMANCE -> Icons.Default.Speed
+  SettingsSectionId.WORKSPACE -> Icons.Default.FolderZip
 }

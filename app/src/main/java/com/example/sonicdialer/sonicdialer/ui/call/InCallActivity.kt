@@ -60,6 +60,7 @@ class InCallActivity : ComponentActivity() {
     setContent {
       val settings by prefsRepo.settingsFlow.collectAsStateWithLifecycle(initialValue = callManager.currentSettings)
       val activeTheme by themeManager.activeTheme.collectAsStateWithLifecycle()
+      val customFonts by app.container.fontEngine.observeCustomFonts.collectAsStateWithLifecycle(initialValue = emptyList())
       val session by callManager.sessionState.collectAsStateWithLifecycle()
       val recordingState by callManager.recordingManager.state.collectAsStateWithLifecycle()
       val isProximityNear by proximityController.isNear.collectAsStateWithLifecycle()
@@ -105,7 +106,12 @@ class InCallActivity : ComponentActivity() {
         )
       }
 
-      SonicDialerTheme(settings = settings, themeConfig = activeTheme) {
+      SonicDialerTheme(
+        settings = settings,
+        themeConfig = activeTheme,
+        customFonts = customFonts,
+        fontEngine = app.container.fontEngine
+      ) {
         if (session.hasCalls) {
           InCallScreen(
             session = session,
@@ -174,13 +180,23 @@ class InCallActivity : ComponentActivity() {
     val callManager = (application as? SonicDialerApplication)?.container?.callManager
     if (callManager != null) {
       val session = callManager.sessionState.value
+      val settings = callManager.currentSettings
+      if (event.action == KeyEvent.ACTION_DOWN &&
+        session.isIncomingRinging &&
+        (settings.silenceRingerOnButtonPress || settings.silenceRingerOnScreenOff) &&
+        (event.keyCode == KeyEvent.KEYCODE_POWER ||
+          event.keyCode == KeyEvent.KEYCODE_SLEEP ||
+          event.keyCode == KeyEvent.KEYCODE_HEADSETHOOK)
+      ) {
+        callManager.silenceRinger()
+      }
       val consumed = physicalButtonController.handleKeyEvent(
         keyCode = event.keyCode,
         action = event.action,
         repeatCount = event.repeatCount,
         hasActiveCalls = session.hasCalls,
         isIncomingRinging = session.isIncomingRinging,
-        settings = callManager.currentSettings,
+        settings = settings,
         testMode = false
       ) { result ->
         if (result.executed) {

@@ -22,15 +22,21 @@ object ThemeAssetStorage {
   private const val MAX_DIM_PX = 1080
   private const val CONTACT_MAX_DIM_PX = 512
 
+  private const val CUSTOM_FONT_DIR = "custom_fonts"
+  private const val WORKSPACES_DIR = "workspaces"
+
   data class StorageUsageBreakdown(
     val themeAssetsBytes: Long = 0L,
     val contactPhotosBytes: Long = 0L,
     val remoteThemesCacheBytes: Long = 0L,
     val animationPacksBytes: Long = 0L,
-    val callRecordingsBytes: Long = 0L
+    val callRecordingsBytes: Long = 0L,
+    val customFontsBytes: Long = 0L,
+    val workspacesBytes: Long = 0L
   ) {
     val totalManagedBytes: Long
-      get() = themeAssetsBytes + contactPhotosBytes + remoteThemesCacheBytes + animationPacksBytes + callRecordingsBytes
+      get() = themeAssetsBytes + contactPhotosBytes + remoteThemesCacheBytes +
+        animationPacksBytes + callRecordingsBytes + customFontsBytes + workspacesBytes
   }
 
   suspend fun importPickedImage(
@@ -141,7 +147,9 @@ object ThemeAssetStorage {
       remoteThemesCacheBytes = fileSize(File(context.filesDir, REMOTE_CACHE_FILE)),
       animationPacksBytes = dirSize(File(context.filesDir, ANIM_PACK_DIR)),
       callRecordingsBytes = dirSize(File(context.filesDir, "call_recordings")) +
-        dirSize(File(context.getExternalFilesDir(null), "call_recordings"))
+        dirSize(File(context.getExternalFilesDir(null), "call_recordings")),
+      customFontsBytes = dirSize(File(context.filesDir, CUSTOM_FONT_DIR)),
+      workspacesBytes = dirSize(File(context.filesDir, WORKSPACES_DIR))
     )
   }
 
