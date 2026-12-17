@@ -534,9 +534,11 @@ class SonicStudioMarketplaceWorkspaceTest {
       assertFalse(entryNames.any { it.contains("contacts", ignoreCase = true) || it.contains("recording", ignoreCase = true) })
 
       val manifestText = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()
-      assertTrue(manifestText.contains(""""privacyVerified": true"""))
+      val manifestObj = org.json.JSONObject(manifestText)
+      assertTrue(manifestObj.optBoolean("privacyVerified", false))
       assertFalse(manifestText.contains("GEMINI_API_KEY"))
-      assertTrue(manifestText.contains(WorkspacePackageManager.ARCHIVE_URI_PREFIX))
+      val remappedTheme = ThemeJsonSerializer.fromJson(manifestObj.getString("themeJson")).getOrThrow()
+      assertTrue(remappedTheme.globalBgImage?.imagePath?.startsWith(WorkspacePackageManager.ARCHIVE_URI_PREFIX) == true)
     }
 
     // Inspect archive
@@ -625,6 +627,74 @@ class SonicStudioMarketplaceWorkspaceTest {
     assertTrue(dexResult.isFailure)
     assertTrue(dexResult.exceptionOrNull() is SecurityException)
     assertNotEquals("evil", dexResult.exceptionOrNull()?.message)
+  }
+
+  @Test
+  fun remoteThemeRepository_normalizesGithubBlobUrlToRaw() {
+    assertEquals(
+      "https://raw.githubusercontent.com/yazzr-user/sonic-themes/main/catalogue.json",
+      com.example.sonicdialer.theme.RemoteThemeRepository.normalizeCatalogueUrl(
+        "https://github.com/yazzr-user/sonic-themes/blob/main/catalogue.json"
+      )
+    )
+    assertEquals(
+      "https://raw.githubusercontent.com/yazzr-user/sonic-themes/main/catalogue.json",
+      com.example.sonicdialer.theme.RemoteThemeRepository.normalizeCatalogueUrl(
+        "https://raw.githubusercontent.com/yazzr-user/sonic-themes/main/catalogue.json"
+      )
+    )
+  }
+
+  @Test
+  fun incomingCallVolumeButtons_silenceRingerWithoutAnsweringOrRejecting() {
+    val controller = com.example.sonicdialer.telecom.PhysicalButtonController()
+    val settings = com.example.sonicdialer.data.model.SonicSettings(
+      physicalButtonsEnabled = false,
+      silenceRingerOnButtonPress = true
+    )
+    val triggered = mutableListOf<com.example.sonicdialer.telecom.PhysicalButtonEventResult>()
+
+    assertTrue(
+      controller.handleKeyEvent(
+        keyCode = android.view.KeyEvent.KEYCODE_VOLUME_UP,
+        action = android.view.KeyEvent.ACTION_DOWN,
+        repeatCount = 0,
+        hasActiveCalls = true,
+        isIncomingRinging = true,
+        settings = settings
+      ) { triggered.add(it) }
+    )
+    controller.handleKeyEvent(
+      keyCode = android.view.KeyEvent.KEYCODE_VOLUME_UP,
+      action = android.view.KeyEvent.ACTION_UP,
+      repeatCount = 0,
+      hasActiveCalls = true,
+      isIncomingRinging = true,
+      settings = settings
+    ) { triggered.add(it) }
+
+    assertTrue(
+      controller.handleKeyEvent(
+        keyCode = android.view.KeyEvent.KEYCODE_VOLUME_DOWN,
+        action = android.view.KeyEvent.ACTION_DOWN,
+        repeatCount = 0,
+        hasActiveCalls = true,
+        isIncomingRinging = true,
+        settings = settings
+      ) { triggered.add(it) }
+    )
+    controller.handleKeyEvent(
+      keyCode = android.view.KeyEvent.KEYCODE_VOLUME_DOWN,
+      action = android.view.KeyEvent.ACTION_UP,
+      repeatCount = 0,
+      hasActiveCalls = true,
+      isIncomingRinging = true,
+      settings = settings
+    ) { triggered.add(it) }
+
+    assertEquals(2, triggered.size)
+    assertTrue(triggered.all { it.action == com.example.sonicdialer.data.model.PhysicalButtonAction.SILENCE_RINGER })
+    assertFalse(com.example.sonicdialer.data.model.PhysicalButton.POWER.isSupportedByAndroid)
   }
 
   /**

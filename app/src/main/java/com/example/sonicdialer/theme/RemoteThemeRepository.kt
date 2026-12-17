@@ -195,13 +195,13 @@ class RemoteThemeRepository(private val context: Context) {
   }
 
   suspend fun fetchCatalogue(manifestUrl: String): RemoteThemeFetchResult = withContext(Dispatchers.IO) {
-    val cleanUrl = manifestUrl.trim()
-    if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
+    val normalizedUrl = normalizeCatalogueUrl(manifestUrl)
+    if (!normalizedUrl.startsWith("https://", ignoreCase = true)) {
       val cached = loadCachedCatalogue()
       return@withContext RemoteThemeFetchResult(
         items = cached,
         fromCache = true,
-        message = if (cleanUrl.isEmpty()) {
+        message = if (normalizedUrl.isEmpty()) {
           if (cached.isEmpty()) "Showing built-in Curated Showcase. Enter an HTTPS theme catalogue URL to fetch online themes."
           else "Loaded ${cached.size} cached online theme(s)."
         } else {
@@ -212,7 +212,7 @@ class RemoteThemeRepository(private val context: Context) {
 
     var connection: HttpURLConnection? = null
     try {
-      connection = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
+      connection = (URL(normalizedUrl).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 10_000
         readTimeout = 15_000
@@ -225,7 +225,7 @@ class RemoteThemeRepository(private val context: Context) {
         return@withContext RemoteThemeFetchResult(
           items = cached,
           fromCache = true,
-          message = "Remote catalogue HTTP $code. Showing ${cached.size} cached theme(s)."
+          message = "Catalogue unavailable (HTTP $code). Showing ${cached.size} cached theme(s)."
         )
       }
       val body = connection.inputStream.bufferedReader().use { reader ->
@@ -242,6 +242,15 @@ class RemoteThemeRepository(private val context: Context) {
           sb.append(buf, 0, read)
         }
         sb.toString()
+      }
+      val trimmed = body.trimStart()
+      if (trimmed.startsWith("<")) {
+        val cached = loadCachedCatalogue()
+        return@withContext RemoteThemeFetchResult(
+          items = cached,
+          fromCache = true,
+          message = "Catalogue URL returned HTML instead of raw JSON (check raw GitHub URL or repo availability)."
+        )
       }
       val parsed = parseManifestJson(body)
       if (parsed.isEmpty()) {
@@ -272,6 +281,18 @@ class RemoteThemeRepository(private val context: Context) {
 
   companion object {
     private const val MAX_MANIFEST_BYTES = 131_072
+
+    fun normalizeCatalogueUrl(rawUrl: String): String {
+      val trimmed = rawUrl.trim()
+      val blobMatch = Regex("^https://github\\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", RegexOption.IGNORE_CASE)
+        .matchEntire(trimmed)
+      return if (blobMatch != null) {
+        val (owner, repo, branch, path) = blobMatch.destructured
+        "https://raw.githubusercontent.com/$owner/$repo/$branch/$path"
+      } else {
+        trimmed
+      }
+    }
 
     val CURATED_SHOWCASE_THEMES: List<RemoteThemeCatalogueItem> = listOf(
       RemoteThemeCatalogueItem(
